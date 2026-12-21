@@ -28,7 +28,7 @@ public sealed class RequestSheetParser(ExcelWorkbookReader reader)
     {
         return Parse<RequestToCheck>(path, sheetName, ToCheckHeaders, (row, start, end) => new RequestToCheck(
             row.Text(Service), start, end, row.Text(ExecutiveAuthority), row.Text(SubordinateOrganization),
-            row.Text(Initiator), row.Text(UserEmail), row.SourceRowNumber), MarkDuplicates, cancellationToken);
+            row.Text(Initiator), row.Text(UserEmail), row.SourceRowNumber), MarkDuplicates, preserveSource: true, cancellationToken);
     }
 
     public SheetValidationResult<ExistingRequest> ParseExistingRequests(string path, string sheetName,
@@ -36,14 +36,15 @@ public sealed class RequestSheetParser(ExcelWorkbookReader reader)
     {
         return Parse<ExistingRequest>(path, sheetName, ExistingHeaders, (row, start, end) => new ExistingRequest(
             row.Text(RequestNumber), row.Text(Service), start, end, row.Text(Status),
-            row.Text(UserEmail), row.SourceRowNumber), null, cancellationToken);
+            row.Text(UserEmail), row.SourceRowNumber), null, preserveSource: false, cancellationToken);
     }
 
     private SheetValidationResult<T> Parse<T>(string path, string sheetName, string[] headers,
         Func<RequestRow, DateTime?, DateTime?, T> createRecord,
-        Action<List<ParsedRow<T>>, CancellationToken>? validateDuplicates, CancellationToken cancellationToken)
+        Action<List<ParsedRow<T>>, CancellationToken>? validateDuplicates, bool preserveSource,
+        CancellationToken cancellationToken)
     {
-        IReadOnlyList<ExcelRow> source = reader.ReadSheet(path, sheetName, cancellationToken);
+        IReadOnlyList<ExcelRow> source = reader.ReadSheet(path, sheetName, preserveSource, cancellationToken);
         if (source.Count == 0)
             return new(0, [], ["Лист пуст. Добавьте строку заголовков и строки с данными."]);
 
@@ -96,14 +97,16 @@ public sealed class RequestSheetParser(ExcelWorkbookReader reader)
             });
         }
 
-        return new(total, rows.AsReadOnly(), []);
+        return new(total, rows.AsReadOnly(), [])
+        {
+            SourceSheet = preserveSource ? new ExcelSheetSnapshot(sheetName, source) : null
+        };
     }
 
     private static Dictionary<string, int> MapColumns(ExcelRow headerRow, string[] headers, List<string> errors)
     {
         var columns = new Dictionary<string, int>(StringComparer.Ordinal);
-        string[] normalized = headerRow.Cells.Select(value =>
-            string.Join(" ", ToText(value).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))).ToArray();
+        string[] normalized = headerRow.Cells.Select(NormalizeHeader).ToArray();
 
         foreach (string header in headers)
         {
@@ -204,6 +207,9 @@ public sealed class RequestSheetParser(ExcelWorkbookReader reader)
 
     private static string ToText(object? value) => Convert.ToString(value, CultureInfo.InvariantCulture)?.Trim() ?? "";
 
+    internal static string NormalizeHeader(object? value) =>
+        string.Join(" ", ToText(value).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
     private sealed record ParsedRow<T>(T Record, RequestRow Input, List<string> Errors);
 
     private sealed class RequestRow(ExcelRow row, Dictionary<string, int> columns)
@@ -217,7 +223,7 @@ public sealed class RequestSheetParser(ExcelWorkbookReader reader)
         public object? Value(string header) =>
             columns[header] < row.Cells.Count ? row.Cells[columns[header]] : null;
 
-        public string? DateFormat(string header) => row.DateFormats?.GetValueOrDefault(columns[header]);
+        public string? DateFormat(string header) => row.NumberFormats?.GetValueOrDefault(columns[header]);
 
         public string Text(string header) => Value(header) is CellError ? "" : ToText(Value(header));
 

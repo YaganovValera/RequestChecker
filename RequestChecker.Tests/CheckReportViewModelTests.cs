@@ -92,8 +92,9 @@ public sealed class CheckReportViewModelTests
             File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "date-times.xlsx"), input);
             byte[] original = File.ReadAllBytes(input);
             string? destination = null;
-            var main = new MainViewModel(() => input, () => destination);
+            var main = new MainViewModel(() => input, () => destination, () => destination);
             Assert.IsFalse(main.SaveCommand.CanExecute(null));
+            Assert.IsFalse(main.DownloadCommand.CanExecute(null));
             LoadAndCheck();
             RequestCheckReport report = main.Report!;
             var view = main.Results!;
@@ -102,6 +103,8 @@ public sealed class CheckReportViewModelTests
             Assert.IsFalse(view.HasVisibleResults);
 
             main.SaveCommand.Execute(null);
+            Assert.IsNull(main.SaveMessage);
+            main.DownloadCommand.Execute(null);
             Assert.IsNull(main.SaveMessage);
             CollectionAssert.AreEqual(new[] { input }, Directory.GetFiles(directory.Path));
 
@@ -117,9 +120,23 @@ public sealed class CheckReportViewModelTests
                     Enumerable.Range(2, report.Results.Count).Select(row => sheet.Cell(row, 9).GetValue<int>()).ToArray());
             }
 
+            destination = directory.File("result.xlsx");
+            main.DownloadCommand.Execute(null);
+            WaitUntil(() => main.DownloadCommand.CanExecute(null));
+            StringAssert.Contains(main.SaveMessage!, "Отчёт сохранён");
+            using (var workbook = new XLWorkbook(destination))
+            {
+                Assert.AreEqual(1, workbook.Worksheets.Count);
+                var sheet = workbook.Worksheet("Проверка");
+                Assert.AreEqual(23, sheet.LastRowUsed()!.RowNumber());
+                Assert.AreEqual("Результат проверки", sheet.Cell(1, 8).GetString());
+                Assert.AreEqual("Конфликтующие заявки", sheet.Cell(1, 9).GetString());
+                Assert.AreEqual("001236", sheet.Cell(17, 9).GetString());
+            }
+
             destination = input;
-            main.SaveCommand.Execute(null);
-            WaitUntil(() => main.SaveCommand.CanExecute(null));
+            main.DownloadCommand.Execute(null);
+            WaitUntil(() => main.DownloadCommand.CanExecute(null));
             StringAssert.Contains(main.SaveMessage!, "Исходная книга Excel");
             CollectionAssert.AreEqual(original, File.ReadAllBytes(input));
 
@@ -133,6 +150,7 @@ public sealed class CheckReportViewModelTests
 
             main.ClearCommand.Execute(null);
             Assert.IsFalse(main.SaveCommand.CanExecute(null));
+            Assert.IsFalse(main.DownloadCommand.CanExecute(null));
             LoadAndCheck();
             Assert.AreNotSame(report, main.Report);
             Assert.AreEqual(report.Results.Count, main.Report!.Results.Count);

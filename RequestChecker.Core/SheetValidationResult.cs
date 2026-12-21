@@ -22,6 +22,7 @@ public sealed class SheetValidationResult<T>
     public int TotalCount { get; }
     public IReadOnlyList<ValidatedRow<T>> Rows { get; }
     public IReadOnlyList<string> StructureErrors { get; }
+    public ExcelSheetSnapshot? SourceSheet { get; internal init; }
     public int InvalidCount { get; }
     public int ValidCount => Rows.Count - InvalidCount;
 }

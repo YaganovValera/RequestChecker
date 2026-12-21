@@ -8,19 +8,32 @@ namespace RequestChecker.Core;
 public sealed class XlsxReportExporter
 {
     private const int MaxRows = 1_048_576;
+    private const int MaxColumns = 16_384;
     private const int MaxTextLength = 32_767;
     private const string DateTimeFormat = "dd.mm.yyyy hh:mm:ss";
+    private const string ResultHeader = "Результат проверки";
+    private const string ConflictsHeader = "Конфликтующие заявки";
 
     public void Save(RequestCheckReport report, string path, CancellationToken cancellationToken = default)
+    {
+        CheckRowLimit("Результаты", report.Results.Count);
+        CheckRowLimit("Конфликты", report.Results.Sum(result => (long)result.Conflicts.Count));
+        CheckRowLimit("Ошибки второго файла", report.HistoryErrors.Count);
+        SaveWorkbook(path, workbook => WriteWorkbook(workbook, report, cancellationToken), cancellationToken);
+    }
+
+    public void SaveSimplified(RequestCheckReport report, ExcelSheetSnapshot source, string path,
+        CancellationToken cancellationToken = default)
+    {
+        SaveWorkbook(path, workbook => WriteSimplifiedSheet(workbook, report, source, cancellationToken), cancellationToken);
+    }
+
+    private static void SaveWorkbook(string path, Action<XLWorkbook> write, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         string destination = Path.GetFullPath(path);
         if (!string.Equals(Path.GetExtension(destination), ".xlsx", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Укажите для отчёта расширение .xlsx.", nameof(path));
-
-        CheckRowLimit("Результаты", report.Results.Count);
-        CheckRowLimit("Конфликты", report.Results.Sum(result => (long)result.Conflicts.Count));
-        CheckRowLimit("Ошибки второго файла", report.HistoryErrors.Count);
 
         // Write the complete workbook beside the destination before replacing it.
         string temporaryPath = Path.Combine(Path.GetDirectoryName(destination)!, $".requestchecker-{Guid.NewGuid():N}.tmp");
@@ -28,7 +41,7 @@ public sealed class XlsxReportExporter
         {
             using (var workbook = new XLWorkbook())
             {
-                WriteWorkbook(workbook, report, cancellationToken);
+                write(workbook);
                 cancellationToken.ThrowIfCancellationRequested();
                 using var output = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
                 workbook.SaveAs(output);
@@ -45,11 +58,80 @@ public sealed class XlsxReportExporter
         }
     }
 
+    private static void WriteSimplifiedSheet(XLWorkbook workbook, RequestCheckReport report,
+        ExcelSheetSnapshot source, CancellationToken cancellationToken)
+    {
+        if (source.Rows.Count != report.Results.Count + 1)
+            throw new InvalidOperationException("Строки отчёта не соответствуют исходному листу.");
+
+        ExcelRow header = source.Rows[0];
+        int[] columns = new int[source.Rows.Max(row => row.Cells.Count)];
+        int columnCount = 0;
+        int resultColumn = 0;
+        int conflictsColumn = 0;
+        for (int index = 0; index < columns.Length; index++)
+        {
+            string name = index < header.Cells.Count ? NormalizeHeader(header.Cells[index]) : "";
+            bool isResult = string.Equals(name, ResultHeader, StringComparison.OrdinalIgnoreCase);
+            bool isConflicts = string.Equals(name, ConflictsHeader, StringComparison.OrdinalIgnoreCase);
+            if ((isResult && resultColumn > 0) || (isConflicts && conflictsColumn > 0))
+                continue;
+
+            columns[index] = ++columnCount;
+            if (isResult)
+                resultColumn = columnCount;
+            if (isConflicts)
+                conflictsColumn = columnCount;
+        }
+
+        if (resultColumn == 0)
+            resultColumn = ++columnCount;
+        if (conflictsColumn == 0)
+            conflictsColumn = ++columnCount;
+        if (columnCount > MaxColumns)
+            throw new InvalidOperationException($"На лист «{source.Name}» требуется {columnCount} столбцов. Предел XLSX — {MaxColumns}.");
+
+        var remaining = report.Results.ToDictionary(result => result.SourceRowNumber);
+        IXLWorksheet sheet = workbook.AddWorksheet(source.Name);
+        sheet.Columns(1, columnCount).Width = 24;
+        sheet.Column(conflictsColumn).Style.Alignment.WrapText = true;
+        foreach (ExcelRow row in source.Rows)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int rowNumber = row.SourceRowNumber;
+            if (rowNumber > MaxRows)
+                throw new InvalidOperationException($"Номер строки {rowNumber} превышает предел XLSX.");
+
+            for (int index = 0; index < row.Cells.Count; index++)
+            {
+                int column = columns[index];
+                if (column == 0 || column == resultColumn || column == conflictsColumn || row.Cells[index] is not { } value)
+                    continue;
+
+                WriteValue(sheet.Cell(rowNumber, column), value, row.NumberFormats?.GetValueOrDefault(index));
+            }
+
+            if (ReferenceEquals(row, header))
+            {
+                WriteText(sheet.Cell(rowNumber, resultColumn), ResultHeader);
+                WriteText(sheet.Cell(rowNumber, conflictsColumn), ConflictsHeader);
+                continue;
+            }
+
+            if (!remaining.Remove(rowNumber, out CheckResult? result))
+                throw new InvalidOperationException($"Для строки {rowNumber} отсутствует результат проверки.");
+
+            WriteText(sheet.Cell(rowNumber, resultColumn), CheckStatusText.Label(result.Status));
+            WriteText(sheet.Cell(rowNumber, conflictsColumn),
+                string.Join('\n', result.Conflicts.Select(conflict => conflict.RequestNumber)));
+        }
+    }
+
     private static void WriteWorkbook(XLWorkbook workbook, RequestCheckReport report, CancellationToken cancellationToken)
     {
         IXLWorksheet results = AddSheet(workbook, "Результаты",
             [Service, StartDate, EndDate, ExecutiveAuthority, SubordinateOrganizationAlias, Initiator, UserEmail,
-                "Результат проверки", "Номер строки исходного файла", "Количество конфликтов", "Причины ошибок и предупреждения"],
+                ResultHeader, "Номер строки исходного файла", "Количество конфликтов", "Причины ошибок и предупреждения"],
             [32, 27, 27, 38, 38, 31, 35, 29, 22, 18, 83]);
         IXLWorksheet conflicts = AddSheet(workbook, "Конфликты",
             ["Номер строки проверяемой заявки", UserEmail, "Номер конфликтующей заявки", Service,
@@ -142,7 +224,7 @@ public sealed class XlsxReportExporter
     private static object? OriginalValue(CheckResult result, string column, object? fallback) =>
         result.InvalidRowValues is { } raw && raw.TryGetValue(column, out object? value) ? value : fallback;
 
-    private static void WriteValue(IXLCell cell, object? value, string? dateFormat = null)
+    private static void WriteValue(IXLCell cell, object? value, string? numberFormat = null)
     {
         switch (value)
         {
@@ -150,7 +232,7 @@ public sealed class XlsxReportExporter
                 break;
             case DateTime date:
                 cell.Value = date;
-                cell.Style.DateFormat.Format = dateFormat ?? DateTimeFormat;
+                cell.Style.DateFormat.Format = numberFormat ?? DateTimeFormat;
                 break;
             case TimeSpan duration:
                 cell.Value = duration;
@@ -171,6 +253,9 @@ public sealed class XlsxReportExporter
                 WriteText(cell, Convert.ToString(value, CultureInfo.InvariantCulture) ?? "");
                 break;
         }
+
+        if (numberFormat is not null && value is (double or int or TimeSpan))
+            cell.Style.NumberFormat.Format = numberFormat;
     }
 
     private static void WriteCellError(IXLCell cell, CellError error)

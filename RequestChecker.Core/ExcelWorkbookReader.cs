@@ -18,6 +18,10 @@ public sealed class ExcelWorkbookReader
         ReadWorkbook(path, reader => ReadSheets(reader, sheet => sheet.Name, cancellationToken), cancellationToken);
 
     public IReadOnlyList<ExcelRow> ReadSheet(string path, string sheetName, CancellationToken cancellationToken = default)
+        => ReadSheet(path, sheetName, preserveNumberFormats: false, cancellationToken);
+
+    internal IReadOnlyList<ExcelRow> ReadSheet(string path, string sheetName, bool preserveNumberFormats,
+        CancellationToken cancellationToken)
     {
         return ReadWorkbook(path, reader =>
         {
@@ -27,7 +31,7 @@ public sealed class ExcelWorkbookReader
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (string.Equals(reader.Name, sheetName, StringComparison.Ordinal))
-                        return ReadRows(reader, cancellationToken);
+                        return ReadRows(reader, preserveNumberFormats, cancellationToken);
                 }
                 while (reader.NextResult());
             }
@@ -83,7 +87,8 @@ public sealed class ExcelWorkbookReader
         return sheets.AsReadOnly();
     }
 
-    private static IReadOnlyList<ExcelRow> ReadRows(IExcelDataReader reader, CancellationToken cancellationToken)
+    private static IReadOnlyList<ExcelRow> ReadRows(IExcelDataReader reader, bool preserveNumberFormats,
+        CancellationToken cancellationToken)
     {
         List<ExcelRow> rows = [];
         int rowNumber = 0;
@@ -92,7 +97,7 @@ public sealed class ExcelWorkbookReader
             cancellationToken.ThrowIfCancellationRequested();
             rowNumber++;
             List<object?> cells = [];
-            Dictionary<int, string>? dateFormats = null;
+            Dictionary<int, string>? numberFormats = null;
             bool hasData = false;
             for (int column = 0; column < reader.FieldCount; column++)
             {
@@ -105,12 +110,13 @@ public sealed class ExcelWorkbookReader
                 cells.Add(value);
                 hasData |= value is not string text || !string.IsNullOrWhiteSpace(text);
 
-                if (value is DateTime && reader.GetNumberFormatString(column) is string format)
-                    (dateFormats ??= []).Add(column, format);
+                if ((value is DateTime || preserveNumberFormats && value is (double or int or TimeSpan))
+                    && reader.GetNumberFormatString(column) is string format)
+                    (numberFormats ??= []).Add(column, format);
             }
 
             if (hasData)
-                rows.Add(new ExcelRow(rowNumber, cells.AsReadOnly()) { DateFormats = dateFormats });
+                rows.Add(new ExcelRow(rowNumber, cells.AsReadOnly()) { NumberFormats = numberFormats });
         }
 
         return rows.AsReadOnly();

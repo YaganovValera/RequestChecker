@@ -108,10 +108,37 @@
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
             <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}" />
         </Style>
-        <Style x:Key="GridLongText" TargetType="TextBlock" BasedOn="{StaticResource GridText}">
-            <Setter Property="Margin" Value="8,5" />
+        <Style x:Key="SelectableText" TargetType="TextBox">
+            <Setter Property="IsReadOnly" Value="True" />
+            <Setter Property="Padding" Value="0" />
             <Setter Property="TextWrapping" Value="Wrap" />
-            <Setter Property="TextTrimming" Value="None" />
+            <Setter Property="HorizontalScrollBarVisibility" Value="Hidden" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Grid Background="Transparent">
+                            <TextBlock x:Name="Display" Text="{TemplateBinding Text}"
+                                       TextWrapping="{TemplateBinding TextWrapping}" TextTrimming="CharacterEllipsis"
+                                       IsHitTestVisible="False" />
+                            <ScrollViewer x:Name="PART_ContentHost" Opacity="0" Focusable="False"
+                                          HorizontalScrollBarVisibility="{TemplateBinding HorizontalScrollBarVisibility}"
+                                          VerticalScrollBarVisibility="Disabled" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                <Setter TargetName="Display" Property="Opacity" Value="0" />
+                                <Setter TargetName="PART_ContentHost" Property="Opacity" Value="1" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="SelectableGridText" TargetType="TextBox" BasedOn="{StaticResource SelectableText}">
+            <Setter Property="Margin" Value="8,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextWrapping" Value="NoWrap" />
+            <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}" />
         </Style>
         <Style x:Key="SectionTitle" TargetType="TextBlock">
             <Setter Property="FontWeight" Value="SemiBold" />
@@ -141,7 +168,8 @@
                                 <Border Background="#FBF3F5" BorderBrush="#F0DBE2" BorderThickness="1" CornerRadius="5"
                                         Padding="8,6" Margin="0,0,0,5">
                                     <StackPanel>
-                                        <TextBlock Text="{Binding RequestNumber, StringFormat=Заявка № {0}}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBox Style="{StaticResource SelectableText}" FontWeight="SemiBold"
+                                                 Text="{Binding RequestNumber, Mode=OneWay, StringFormat=Заявка № {0}}" />
                                         <TextBlock Text="{Binding Service}" TextWrapping="Wrap" />
                                         <TextBlock Text="{Binding StartDate, StringFormat=Начало  {0:dd.MM.yyyy HH:mm:ss}}"
                                                    Foreground="{StaticResource SecondaryText}" TextWrapping="Wrap" />
@@ -168,7 +196,7 @@
                     <ItemsControl ItemsSource="{Binding Result.Errors}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,0,0,5" />
+                                <TextBox Style="{StaticResource SelectableText}" Text="{Binding Mode=OneWay}" Margin="0,0,0,5" />
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
@@ -190,7 +218,7 @@
                             <DataTemplate>
                                 <StackPanel Margin="0,0,0,5">
                                     <TextBlock Text="{Binding Location}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                    <TextBlock Text="{Binding Reasons}" TextWrapping="Wrap" />
+                                    <TextBox Style="{StaticResource SelectableText}" Text="{Binding Reasons, Mode=OneWay}" />
                                 </StackPanel>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
@@ -203,7 +231,7 @@
                             <StackPanel Margin="0,0,0,5">
                                 <TextBlock Text="{Binding Name}" FontSize="12"
                                            Foreground="{StaticResource SecondaryText}" TextWrapping="Wrap" />
-                                <TextBlock Text="{Binding Value}" TextWrapping="Wrap" />
+                                <TextBox Style="{StaticResource SelectableText}" Text="{Binding Value, Mode=OneWay}" />
                             </StackPanel>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
@@ -300,7 +328,14 @@
                                       SelectedItem="{Binding SelectedResult}" AutomationProperties.Name="Результаты проверки">
                                 <DataGrid.Columns>
                                     <DataGridTextColumn Header="Строка Excel" Binding="{Binding SourceRowNumber}" Width="93" MinWidth="93" ElementStyle="{StaticResource GridText}" />
-                                    <DataGridTextColumn Header="Email пользователя" Binding="{Binding Request.UserEmail}" Width="1.15*" MinWidth="165" ElementStyle="{StaticResource GridText}" />
+                                    <DataGridTemplateColumn Header="Email пользователя" SortMemberPath="Request.UserEmail"
+                                                            ClipboardContentBinding="{Binding Request.UserEmail}" Width="1.15*" MinWidth="165">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBox Style="{StaticResource SelectableGridText}" Text="{Binding Request.UserEmail, Mode=OneWay}" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
                                     <DataGridTextColumn Header="Услуга" Binding="{Binding Request.Service}" Width="*" MinWidth="130" ElementStyle="{StaticResource GridText}" />
                                     <DataGridTextColumn Header="Начало доступа" Binding="{Binding Request.StartDate, StringFormat={}{0:dd.MM.yyyy HH:mm:ss}, TargetNullValue=—}" Width="145" MinWidth="145" ElementStyle="{StaticResource GridText}" />
                                     <DataGridTextColumn Header="Окончание доступа" Binding="{Binding Request.EndDate, StringFormat={}{0:dd.MM.yyyy HH:mm:ss}, TargetNullValue=—}" Width="145" MinWidth="145" ElementStyle="{StaticResource GridText}" />
@@ -361,9 +396,24 @@
                         <DataGrid Style="{StaticResource GridStyle}" ItemsSource="{Binding HistoryErrors}"
                                   AutomationProperties.Name="Ошибки второго файла">
                             <DataGrid.Columns>
-                                <DataGridTextColumn Header="Номер заявки" Binding="{Binding RequestNumber}" Width="145" MinWidth="145" ElementStyle="{StaticResource GridText}" />
+                                <DataGridTemplateColumn Header="Номер заявки" SortMemberPath="RequestNumber"
+                                                        ClipboardContentBinding="{Binding RequestNumber}" Width="145" MinWidth="145">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <TextBox Style="{StaticResource SelectableGridText}" Text="{Binding RequestNumber, Mode=OneWay}" />
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
                                 <DataGridTextColumn Header="Строка Excel" Binding="{Binding SourceRowNumber}" Width="110" MinWidth="110" ElementStyle="{StaticResource GridText}" />
-                                <DataGridTextColumn Header="Причины ошибок" Binding="{Binding Reasons}" Width="*" MinWidth="260" ElementStyle="{StaticResource GridLongText}" />
+                                <DataGridTemplateColumn Header="Причины ошибок" SortMemberPath="Reasons"
+                                                        ClipboardContentBinding="{Binding Reasons}" Width="*" MinWidth="260">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <TextBox Style="{StaticResource SelectableGridText}" Text="{Binding Reasons, Mode=OneWay}"
+                                                     TextWrapping="Wrap" Margin="8,5" />
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
                             </DataGrid.Columns>
                         </DataGrid>
                         <TextBlock Text="Во втором файле нет ошибок." HorizontalAlignment="Center" VerticalAlignment="Center"

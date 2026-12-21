@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -82,6 +83,60 @@ public sealed class CheckResultsViewTests
         {
             window.Close();
         }
+    }
+
+    [STATestMethod]
+    public void ResultsAndHistoryExposeSelectableReadOnlyText()
+    {
+        var result = CheckReportViewModelTests.Row(5, CheckStatus.ConflictFound, "user@example.test", "Портал") with
+        {
+            Errors = ["Причина ошибки записи."],
+            Conflicts = [new ConflictInfo("000023", "Портал", new DateTime(2026, 6, 12), new DateTime(2026, 6, 13))]
+        };
+        var report = new RequestCheckReport([result], [new ExistingRequestError("000049", 7, ["Причина ошибки истории."])]);
+        var model = new CheckReportViewModel(report) { SelectedResult = result };
+        var view = new CheckResultsView { DataContext = model };
+        var window = new Window
+        {
+            Width = 1380,
+            Height = 670,
+            Content = view,
+            ShowInTaskbar = false,
+            ShowActivated = false,
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -16000
+        };
+        try
+        {
+            window.Show();
+            Arrange(window);
+            var grid = Find<DataGrid>(view).Single();
+            Assert.AreEqual("Request.UserEmail", grid.Columns[1].SortMemberPath);
+            VerifyCopy(Find<TextBox>(grid).Single(text => text.Text == "user@example.test"), 0, 4, "user");
+            var details = (Border)view.FindName("DetailsPanel");
+            VerifyCopy(Find<TextBox>(details).Single(text => text.Text.EndsWith("000023")), 9, 6, "000023");
+            VerifyCopy(Find<TextBox>(details).Single(text => text.Text == "Портал"), 0, 6, "Портал");
+            VerifyCopy(Find<TextBox>(details).Single(text => text.Text == "Причина ошибки записи."), 0, 7, "Причина");
+
+            Find<TabControl>(view).Single().SelectedIndex = 1;
+            Arrange(window);
+            var history = Find<DataGrid>(view).Single();
+            Assert.AreEqual("RequestNumber", history.Columns[0].SortMemberPath);
+            VerifyCopy(Find<TextBox>(history).Single(text => text.Text == "000049"), 0, 6, "000049");
+            VerifyCopy(Find<TextBox>(history).Single(text => text.Text == "Причина ошибки истории."), 0, 7, "Причина");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    private static void VerifyCopy(TextBox text, int start, int length, string expected)
+    {
+        Assert.IsTrue(text.IsReadOnly);
+        text.Select(start, length);
+        Assert.AreEqual(expected, text.SelectedText);
+        Assert.IsTrue(ApplicationCommands.Copy.CanExecute(null, text));
     }
 
     private static void Arrange(Window window)
