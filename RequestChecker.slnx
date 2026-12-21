@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="RequestChecker.App/RequestChecker.App.csproj" />
+  <Project Path="RequestChecker.Core/RequestChecker.Core.csproj" />
+  <Project Path="RequestChecker.Tests/RequestChecker.Tests.csproj" />
+</Solution>

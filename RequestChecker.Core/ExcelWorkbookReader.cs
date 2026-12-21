@@ -1,0 +1,93 @@
+using System.Security;
+using System.Text;
+using ExcelDataReader;
+
+namespace RequestChecker.Core;
+
+public sealed class ExcelWorkbookReader
+{
+    static ExcelWorkbookReader()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+    }
+
+    public IReadOnlyList<ExcelSheet> Read(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            throw new ExcelReadException("Укажите файл Excel.");
+
+        string extension = Path.GetExtension(path).ToLowerInvariant();
+        if (extension is not (".xls" or ".xlsx"))
+            throw new ExcelReadException("Поддерживаются только файлы XLS и XLSX.");
+
+        using FileStream stream = OpenFile(path);
+        List<ExcelSheet> sheets = [];
+
+        try
+        {
+            var configuration = new ExcelReaderConfiguration { SinglePassMode = true };
+            using IExcelDataReader reader = extension == ".xls"
+                ? ExcelReaderFactory.CreateBinaryReader(stream, configuration)
+                : ExcelReaderFactory.CreateOpenXmlReader(stream, configuration);
+
+            if (reader.ResultsCount > 0)
+            {
+                do
+                {
+                    sheets.Add(new ExcelSheet(reader.Name, CountRows(reader)));
+                }
+                while (reader.NextResult());
+            }
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Повреждённые книги могут вызывать ошибки на разных этапах чтения.
+            throw new ExcelReadException(
+                "Не удалось прочитать книгу Excel. Проверьте формат, целостность файла и наличие пароля.",
+                exception);
+        }
+
+        if (sheets.Count == 0)
+            throw new ExcelReadException("В книге Excel нет листов.");
+
+        return sheets.AsReadOnly();
+    }
+
+    private static FileStream OpenFile(string path)
+    {
+        try
+        {
+            return File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new ExcelReadException("Файл не найден. Выберите его заново.", exception);
+        }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or SecurityException)
+        {
+            throw new ExcelReadException("Нет доступа к файлу.", exception);
+        }
+        catch (Exception exception) when (exception is IOException or ArgumentException or NotSupportedException)
+        {
+            throw new ExcelReadException("Не удалось открыть файл. Проверьте путь и доступность файла.", exception);
+        }
+    }
+
+    private static int CountRows(IExcelDataReader reader)
+    {
+        int rows = 0;
+        while (reader.Read())
+        {
+            for (int column = 0; column < reader.FieldCount; column++)
+            {
+                if (reader.GetValue(column) is null or DBNull or "")
+                    continue;
+
+                rows++;
+                break;
+            }
+        }
+
+        return rows;
+    }
+}
