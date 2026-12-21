@@ -1,0 +1,161 @@
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using RequestChecker.Core;
+
+namespace RequestChecker.Tests;
+
+[TestClass]
+public sealed class RequestSheetParserTests
+{
+    private readonly RequestSheetParser parser = new(new ExcelWorkbookReader());
+
+    [TestMethod]
+    [DataRow("xls")]
+    [DataRow("xlsx")]
+    public void ParseRequests_MapsReorderedHeadersAndPreservesPhysicalRows(string format)
+    {
+        var result = ParseRequests(format);
+
+        Assert.IsEmpty(result.StructureErrors);
+        Assert.AreEqual(9, result.TotalCount);
+        Assert.AreEqual(3, result.ValidCount);
+        Assert.AreEqual(6, result.InvalidCount);
+        CollectionAssert.AreEqual(new[] { 5, 7, 8, 10, 11, 13, 14, 17, 18 },
+            result.Rows.Select(row => row.Record.SourceRowNumber).ToArray());
+        var entry = result.Rows[0].Record;
+        Assert.AreEqual("Тестовая услуга", entry.Service);
+        Assert.AreEqual("Орган 1", entry.ExecutiveAuthority);
+        Assert.AreEqual("Организация 1", entry.SubordinateOrganization);
+        Assert.AreEqual("Инициатор 1", entry.Initiator);
+        Assert.AreEqual("tester@example.test", entry.UserEmail);
+    }
+
+    [TestMethod]
+    [DataRow("xls")]
+    [DataRow("xlsx")]
+    public void ParseExisting_MapsReorderedColumnsAndKeepsRequestNumbersAsStrings(string format)
+    {
+        var result = parser.ParseExistingRequests(Fixture(format), "История");
+
+        Assert.IsEmpty(result.StructureErrors);
+        Assert.AreEqual(4, result.TotalCount);
+        Assert.AreEqual(3, result.ValidCount);
+        Assert.AreEqual(1, result.InvalidCount);
+        CollectionAssert.AreEqual(new[] { 3, 6, 8, 9 }, result.Rows.Select(row => row.Record.SourceRowNumber).ToArray());
+        Assert.AreEqual(new ExistingRequest("0007", "Услуга 1",
+            new DateTime(2025, 3, 30, 2, 15, 20), new DateTime(2025, 3, 30, 3, 40, 50),
+            "Создана", "first@example.test", 3), result.Rows[0].Record);
+        Assert.AreEqual("2048", result.Rows[1].Record.RequestNumber);
+        Assert.AreEqual("Закрыта", result.Rows[1].Record.Status);
+        var errors = result.Rows[2].Errors;
+        Assert.AreEqual(3, errors.Count);
+        Assert.IsTrue(errors.Any(error => error.Contains("Номер Заявки")));
+        Assert.IsTrue(errors.Any(error => error.Contains("некорректный адрес")));
+        Assert.IsTrue(errors.Any(error => error.Contains("Дата и время окончания")));
+        Assert.IsEmpty(result.Rows[3].Errors);
+    }
+
+    [TestMethod]
+    [DataRow("xls")]
+    [DataRow("xlsx")]
+    public void ParseRequests_AcceptsNativeDatesAndAllThreeTextFormats(string format)
+    {
+        var result = ParseRequests(format);
+
+        Assert.AreEqual(new DateTime(2025, 3, 30, 2, 15, 20), result.Rows[0].Record.StartDate);
+        Assert.AreEqual(DateTimeKind.Unspecified, result.Rows[0].Record.StartDate!.Value.Kind);
+        Assert.AreEqual(new DateTime(2025, 3, 30, 3, 40, 50), result.Rows[0].Record.EndDate);
+        Assert.AreEqual(new DateTime(2025, 3, 31, 9, 14, 15), result.Rows[1].Record.StartDate);
+        Assert.AreEqual(new DateTime(2025, 3, 31, 10, 20, 0), result.Rows[1].Record.EndDate);
+        Assert.AreEqual(new DateTime(2025, 4, 1), result.Rows[2].Record.StartDate);
+        Assert.AreEqual(result.Rows[2].Record.StartDate, result.Rows[2].Record.EndDate);
+        Assert.IsEmpty(result.Rows[2].Errors);
+    }
+
+    [TestMethod]
+    [DataRow("xls")]
+    [DataRow("xlsx")]
+    public void ParseRequests_RetainsBadRecordsWithSpecificReasonsAndOriginalValues(string format)
+    {
+        var result = ParseRequests(format);
+
+        StringAssert.Contains(result.Rows[3].Errors.Single(), "Наименование ОИВ");
+        StringAssert.Contains(result.Rows[3].Errors.Single(), "не заполнено");
+        StringAssert.Contains(result.Rows[4].Errors.Single(), "некорректный адрес");
+        StringAssert.Contains(result.Rows[5].Errors.Single(), "Дата и время начала");
+        Assert.IsNull(result.Rows[5].Record.StartDate);
+        Assert.AreEqual("31.02.2025",
+            result.Rows[5].InvalidRowValues!["Дата и время начала предоставления доступа"]);
+        StringAssert.Contains(result.Rows[6].Errors.Single(), "дата окончания раньше даты начала");
+        Assert.IsEmpty(result.Rows[8].Errors);
+    }
+
+    [TestMethod]
+    [DataRow("xls")]
+    [DataRow("xlsx")]
+    public void ParseRequests_FlagsBothCopiesAndKeepsOrder(string format)
+    {
+        var result = ParseRequests(format);
+
+        var copies = result.Rows.Where(row => row.Errors.Any(error => error.Contains("Дубликат"))).ToArray();
+        CollectionAssert.AreEqual(new[] { 5, 17 }, copies.Select(row => row.Record.SourceRowNumber).ToArray());
+        StringAssert.Contains(copies[0].Errors.Single(), "17");
+        StringAssert.Contains(copies[1].Errors.Single(), "5");
+        Assert.AreEqual(copies[0].Record, copies[1].Record with { SourceRowNumber = 5 });
+        Assert.IsEmpty(result.Rows.Single(row => row.Record.SourceRowNumber == 18).Errors);
+    }
+
+    [TestMethod]
+    [DataRow("xls")]
+    [DataRow("xlsx")]
+    public void ParseRequests_ReportsMissingHeader(string format)
+    {
+        var result = parser.ParseRequestsToCheck(Fixture(format), "Пропуск");
+
+        StringAssert.Contains(result.StructureErrors.Single(), "Инициатор");
+        Assert.AreEqual(1, result.TotalCount);
+        Assert.IsEmpty(result.Rows);
+    }
+
+    [TestMethod]
+    [DataRow("xls")]
+    [DataRow("xlsx")]
+    public void ParseRequests_ReportsRepeatedHeadersIncludingAlias(string format)
+    {
+        var result = parser.ParseRequestsToCheck(Fixture(format), "Неоднозначный");
+
+        Assert.HasCount(2, result.StructureErrors);
+        StringAssert.Contains(result.StructureErrors[0], "«Услуга»");
+        StringAssert.Contains(result.StructureErrors[0], "F, J");
+        StringAssert.Contains(result.StructureErrors[1], "Наименование подведомственной организации");
+        StringAssert.Contains(result.StructureErrors[1], "E, I");
+        Assert.IsEmpty(result.Rows);
+    }
+
+    [TestMethod]
+    [DataRow("Без данных", "нет строк с данными")]
+    [DataRow("Пустой", "Лист пуст")]
+    public void ParseRequests_ReportsEmptySheetOrMissingData(string sheet, string message)
+    {
+        var result = parser.ParseRequestsToCheck(Fixture("xlsx"), sheet);
+
+        StringAssert.Contains(result.StructureErrors.Single(), message);
+        Assert.AreEqual(0, result.TotalCount);
+        Assert.IsEmpty(result.Rows);
+    }
+
+    [TestMethod]
+    public void ReadSheet_ReportsUnknownSheet()
+    {
+        var reader = new ExcelWorkbookReader();
+
+        var error = Assert.ThrowsExactly<ExcelReadException>(() => reader.ReadSheet(Fixture("xls"), "Несуществующий"));
+
+        StringAssert.Contains(error.Message, "«Несуществующий» не найден");
+    }
+
+    private SheetValidationResult<RequestToCheck> ParseRequests(string format) =>
+        parser.ParseRequestsToCheck(Fixture(format), "Проверка");
+
+    private static string Fixture(string format) =>
+        Path.Combine(AppContext.BaseDirectory, "Fixtures", $"validation.{format}");
+}

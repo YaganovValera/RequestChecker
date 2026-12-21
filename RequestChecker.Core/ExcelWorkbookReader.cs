@@ -11,8 +11,35 @@ public sealed class ExcelWorkbookReader
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
     }
 
-    public IReadOnlyList<ExcelSheet> Read(string path)
+    public IReadOnlyList<ExcelSheet> Read(string path) =>
+        ReadWorkbook(path, reader => ReadSheets(reader, sheet => new ExcelSheet(sheet.Name, CountRows(sheet))));
+
+    public IReadOnlyList<string> ReadSheetNames(string path, CancellationToken cancellationToken = default) =>
+        ReadWorkbook(path, reader => ReadSheets(reader, sheet => sheet.Name, cancellationToken), cancellationToken);
+
+    public IReadOnlyList<ExcelRow> ReadSheet(string path, string sheetName, CancellationToken cancellationToken = default)
     {
+        return ReadWorkbook(path, reader =>
+        {
+            if (reader.ResultsCount > 0)
+            {
+                do
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (string.Equals(reader.Name, sheetName, StringComparison.Ordinal))
+                        return ReadRows(reader, cancellationToken);
+                }
+                while (reader.NextResult());
+            }
+
+            throw new ExcelReadException($"Лист «{sheetName}» не найден. Загрузите файл заново.");
+        }, cancellationToken);
+    }
+
+    private static T ReadWorkbook<T>(string path, Func<IExcelDataReader, T> read,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(path))
             throw new ExcelReadException("Укажите файл Excel.");
 
@@ -21,8 +48,6 @@ public sealed class ExcelWorkbookReader
             throw new ExcelReadException("Поддерживаются только файлы XLS и XLSX.");
 
         using FileStream stream = OpenFile(path);
-        List<ExcelSheet> sheets = [];
-
         try
         {
             var configuration = new ExcelReaderConfiguration { SinglePassMode = true };
@@ -30,27 +55,59 @@ public sealed class ExcelWorkbookReader
                 ? ExcelReaderFactory.CreateBinaryReader(stream, configuration)
                 : ExcelReaderFactory.CreateOpenXmlReader(stream, configuration);
 
-            if (reader.ResultsCount > 0)
-            {
-                do
-                {
-                    sheets.Add(new ExcelSheet(reader.Name, CountRows(reader)));
-                }
-                while (reader.NextResult());
-            }
+            return read(reader);
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
+        catch (Exception exception) when (exception is not (ExcelReadException or OperationCanceledException or OutOfMemoryException))
         {
             // Повреждённые книги могут вызывать ошибки на разных этапах чтения.
             throw new ExcelReadException(
                 "Не удалось прочитать книгу Excel. Проверьте формат, целостность файла и наличие пароля.",
                 exception);
         }
+    }
 
-        if (sheets.Count == 0)
+    private static IReadOnlyList<T> ReadSheets<T>(IExcelDataReader reader, Func<IExcelDataReader, T> readSheet,
+        CancellationToken cancellationToken = default)
+    {
+        if (reader.ResultsCount == 0)
             throw new ExcelReadException("В книге Excel нет листов.");
 
+        List<T> sheets = [];
+        do
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            sheets.Add(readSheet(reader));
+        }
+        while (reader.NextResult());
+
         return sheets.AsReadOnly();
+    }
+
+    private static IReadOnlyList<ExcelRow> ReadRows(IExcelDataReader reader, CancellationToken cancellationToken)
+    {
+        List<ExcelRow> rows = [];
+        int rowNumber = 0;
+        while (reader.Read())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            rowNumber++;
+            List<object?> cells = [];
+            for (int column = 0; column < reader.FieldCount; column++)
+            {
+                object? value = reader.GetValue(column);
+                if (value is null or DBNull || value is string text && string.IsNullOrWhiteSpace(text))
+                    continue;
+
+                while (cells.Count < column)
+                    cells.Add(null);
+                cells.Add(value);
+            }
+
+            if (cells.Count > 0)
+                rows.Add(new ExcelRow(rowNumber, cells.AsReadOnly()));
+        }
+
+        return rows.AsReadOnly();
     }
 
     private static FileStream OpenFile(string path)

@@ -11,20 +11,21 @@ public sealed class MainViewModel : ObservableObject
     public MainViewModel(Func<string?> selectFile)
     {
         var reader = new ExcelWorkbookReader();
-        Requests = new ExcelFileViewModel("Заявки для проверки", selectFile, reader);
-        History = new ExcelFileViewModel("Ранее созданные заявки", selectFile, reader);
+        var parser = new RequestSheetParser(reader);
+        Requests = new ExcelFileViewModel<RequestToCheck>("Заявки для проверки", selectFile, reader, parser.ParseRequestsToCheck);
+        History = new ExcelFileViewModel<ExistingRequest>("Ранее созданные заявки", selectFile, reader, parser.ParseExistingRequests);
 
         CheckCommand = new RelayCommand(
             () => ResultMessage = "Проверка заявок пока не реализована.",
             () => Requests.IsLoaded && History.IsLoaded);
-        ClearCommand = new RelayCommand(Clear, () => !Requests.IsLoading && !History.IsLoading);
+        ClearCommand = new RelayCommand(Clear, () => true);
 
         Requests.PropertyChanged += OnFileChanged;
         History.PropertyChanged += OnFileChanged;
     }
 
-    public ExcelFileViewModel Requests { get; }
-    public ExcelFileViewModel History { get; }
+    public ExcelFileViewModel<RequestToCheck> Requests { get; }
+    public ExcelFileViewModel<ExistingRequest> History { get; }
     public RelayCommand CheckCommand { get; }
     public RelayCommand ClearCommand { get; }
 
@@ -43,14 +44,11 @@ public sealed class MainViewModel : ObservableObject
 
     private void OnFileChanged(object? sender, PropertyChangedEventArgs eventArgs)
     {
-        if (eventArgs.PropertyName == nameof(ExcelFileViewModel.IsLoading))
-            ClearCommand.NotifyCanExecuteChanged();
-
-        if (eventArgs.PropertyName == nameof(ExcelFileViewModel.IsLoaded))
+        if (eventArgs.PropertyName == nameof(ExcelFileViewModel<RequestToCheck>.IsLoaded))
+        {
             CheckCommand.NotifyCanExecuteChanged();
-
-        if (eventArgs.PropertyName == nameof(ExcelFileViewModel.IsLoading)
-            && sender is ExcelFileViewModel { IsLoading: true })
-            ResultMessage = InitialMessage;
+            if (!Requests.IsLoaded || !History.IsLoaded)
+                ResultMessage = InitialMessage;
+        }
     }
 }
