@@ -8,4 +8,6 @@ public sealed record CheckResult(
     IReadOnlyList<ExistingRequestError> Warnings)
 {
     public int SourceRowNumber => Request.SourceRowNumber;
+
+    public IReadOnlyDictionary<string, object?>? InvalidRowValues { get; init; }
 }

@@ -93,21 +93,23 @@ public sealed class ExcelWorkbookReader
             rowNumber++;
             List<object?> cells = [];
             Dictionary<int, string>? dateFormats = null;
+            bool hasData = false;
             for (int column = 0; column < reader.FieldCount; column++)
             {
                 object? value = reader.GetValue(column);
-                if (value is null or DBNull || value is string text && string.IsNullOrWhiteSpace(text))
+                if (value is null or DBNull)
                     continue;
 
                 while (cells.Count < column)
                     cells.Add(null);
                 cells.Add(value);
+                hasData |= value is not string text || !string.IsNullOrWhiteSpace(text);
 
                 if (value is DateTime && reader.GetNumberFormatString(column) is string format)
                     (dateFormats ??= []).Add(column, format);
             }
 
-            if (cells.Count > 0)
+            if (hasData)
                 rows.Add(new ExcelRow(rowNumber, cells.AsReadOnly()) { DateFormats = dateFormats });
         }
 

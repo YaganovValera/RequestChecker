@@ -5,11 +5,11 @@ namespace RequestChecker.App.ViewModels;
 
 public sealed class MainViewModel : ObservableObject
 {
-    private const string InitialMessage = "Здесь будут показаны результаты проверки.";
     private readonly RequestCheckService checkService = new();
     private CancellationTokenSource? activeCheck;
-    private CheckReportViewModel? report;
-    private string resultMessage = InitialMessage;
+    private RequestCheckReport? report;
+    private CheckReportViewModel? results;
+    private string resultMessage = "Загрузите оба файла и выберите листы для проверки.";
 
     public MainViewModel(Func<string?> selectFile)
     {
@@ -30,10 +30,16 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand CheckCommand { get; }
     public RelayCommand ClearCommand { get; }
 
-    public CheckReportViewModel? Report
+    public RequestCheckReport? Report
     {
         get => report;
         private set => SetProperty(ref report, value);
+    }
+
+    public CheckReportViewModel? Results
+    {
+        get => results;
+        private set => SetProperty(ref results, value);
     }
 
     public string ResultMessage
@@ -57,18 +63,16 @@ public sealed class MainViewModel : ObservableObject
         using var operation = new CancellationTokenSource();
         activeCheck = operation;
         CheckCommand.NotifyCanExecuteChanged();
-        Report = null;
+        ClearReport();
         ResultMessage = "Выполняется проверка заявок…";
         try
         {
-            CheckReportViewModel result = await Task.Run(() =>
-            {
-                RequestCheckReport checkedRequests = checkService.Check(requests.Rows, history.Rows, operation.Token);
-                return CheckReportViewModel.Create(checkedRequests, operation.Token);
-            }, operation.Token);
+            RequestCheckReport result = await Task.Run(
+                () => checkService.Check(requests.Rows, history.Rows, operation.Token), operation.Token);
             if (!operation.IsCancellationRequested)
             {
                 Report = result;
+                Results = new CheckReportViewModel(result);
                 ResultMessage = "Проверка завершена.";
             }
         }
@@ -78,6 +82,8 @@ public sealed class MainViewModel : ObservableObject
         finally
         {
             activeCheck = null;
+            if (Report is null && Requests.IsLoaded && History.IsLoaded)
+                ResultMessage = "Файлы готовы к проверке.";
             CheckCommand.NotifyCanExecuteChanged();
         }
     }
@@ -85,8 +91,14 @@ public sealed class MainViewModel : ObservableObject
     private void ResetCheck()
     {
         activeCheck?.Cancel();
+        ClearReport();
+        ResultMessage = "Загрузите оба файла и выберите листы для проверки.";
+    }
+
+    private void ClearReport()
+    {
+        Results = null;
         Report = null;
-        ResultMessage = InitialMessage;
     }
 
     private void OnFileChanged(object? sender, PropertyChangedEventArgs eventArgs)
@@ -95,6 +107,8 @@ public sealed class MainViewModel : ObservableObject
         {
             if (!Requests.IsLoaded || !History.IsLoaded)
                 ResetCheck();
+            else if (activeCheck is null && Report is null)
+                ResultMessage = "Файлы готовы к проверке.";
             CheckCommand.NotifyCanExecuteChanged();
         }
     }

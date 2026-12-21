@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
@@ -8,7 +9,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Using Include="System.IO" />
     <PackageReference Include="MSTest" Version="4.5.3" />
+    <ProjectReference Include="../RequestChecker.App/RequestChecker.App.csproj" />
     <ProjectReference Include="../RequestChecker.Core/RequestChecker.Core.csproj" />
     <None Update="Fixtures/*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

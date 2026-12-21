@@ -46,7 +46,10 @@ public sealed class RequestCheckService
             cancellationToken.ThrowIfCancellationRequested();
             RequestToCheck request = row.Record;
             if (row.Errors.Count > 0)
-                results.Add(new CheckResult(request, CheckStatus.InvalidData, row.Errors, [], []));
+                results.Add(new CheckResult(request, CheckStatus.InvalidData, row.Errors, [], [])
+                {
+                    InvalidRowValues = row.InvalidRowValues
+                });
             else if (!users.TryGetValue(request.UserEmail.Trim(), out var services))
                 results.Add(new CheckResult(request, CheckStatus.UserNotFound, [], [], []));
             else

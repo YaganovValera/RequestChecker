@@ -131,6 +131,8 @@ public sealed class RequestSheetParserTests
 
         StringAssert.Contains(result.Rows[3].Errors.Single(), "Наименование ОИВ");
         StringAssert.Contains(result.Rows[3].Errors.Single(), "не заполнено");
+        if (format == "xls")
+            Assert.AreEqual("  ", result.Rows[3].InvalidRowValues!["Наименование ОИВ"]);
         StringAssert.Contains(result.Rows[4].Errors.Single(), "некорректный адрес");
         StringAssert.Contains(result.Rows[5].Errors.Single(), "Дата и время начала");
         Assert.IsNull(result.Rows[5].Record.StartDate);
