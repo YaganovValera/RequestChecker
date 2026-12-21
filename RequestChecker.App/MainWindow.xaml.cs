@@ -10,7 +10,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        DataContext = new MainViewModel(SelectExcelFile, SelectReportPath, SelectResultPath);
+        DataContext = new MainViewModel(SelectExcelFile, SelectResultPath);
     }
 
     private string? SelectExcelFile()
@@ -25,22 +25,16 @@ public partial class MainWindow : Window
         return dialog.ShowDialog(this) == true ? dialog.FileName : null;
     }
 
-    private string? SelectReportPath() =>
-        SelectExportPath("Сохранить полный отчёт", "RequestChecker-отчёт.xlsx");
-
-    private string? SelectResultPath() =>
-        SelectExportPath("Скачать результат", "RequestChecker-результат.xlsx");
-
-    private string? SelectExportPath(string title, string fileName)
+    private string? SelectResultPath()
     {
         var dialog = new SaveFileDialog
         {
-            Title = title,
+            Title = "Скачать результат",
             Filter = "Отчёт Excel (*.xlsx)|*.xlsx",
             DefaultExt = ".xlsx",
             AddExtension = true,
             OverwritePrompt = true,
-            FileName = fileName
+            FileName = "RequestChecker-результат.xlsx"
         };
 
         return dialog.ShowDialog(this) == true ? dialog.FileName : null;

@@ -8,7 +8,6 @@ public sealed class MainViewModel : ObservableObject
 {
     private readonly RequestCheckService checkService = new();
     private readonly XlsxReportExporter exporter = new();
-    private readonly Func<string?>? selectReportPath;
     private readonly Func<string?>? selectResultPath;
     private CancellationTokenSource? activeCheck;
     private CancellationTokenSource? activeSave;
@@ -18,10 +17,8 @@ public sealed class MainViewModel : ObservableObject
     private string resultMessage = "Загрузите оба файла и выберите листы для проверки.";
     private string? saveMessage;
 
-    public MainViewModel(Func<string?> selectFile, Func<string?>? selectReportPath = null,
-        Func<string?>? selectResultPath = null)
+    public MainViewModel(Func<string?> selectFile, Func<string?>? selectResultPath = null)
     {
-        this.selectReportPath = selectReportPath;
         this.selectResultPath = selectResultPath;
         var reader = new ExcelWorkbookReader();
         var parser = new RequestSheetParser(reader);
@@ -29,9 +26,7 @@ public sealed class MainViewModel : ObservableObject
         History = new ExcelFileViewModel<ExistingRequest>("Ранее созданные заявки", selectFile, reader, parser.ParseExistingRequests);
 
         CheckCommand = new RelayCommand(CheckRequests, () => activeCheck is null && Requests.IsLoaded && History.IsLoaded);
-        SaveCommand = new RelayCommand(() => SaveReport(simplified: false),
-            () => Report is not null && activeSave is null && selectReportPath is not null);
-        DownloadCommand = new RelayCommand(() => SaveReport(simplified: true),
+        DownloadCommand = new RelayCommand(SaveResult,
             () => Report is not null && reportSource is not null && activeSave is null && selectResultPath is not null);
         ClearCommand = new RelayCommand(Clear, () => true);
 
@@ -42,7 +37,6 @@ public sealed class MainViewModel : ObservableObject
     public ExcelFileViewModel<RequestToCheck> Requests { get; }
     public ExcelFileViewModel<ExistingRequest> History { get; }
     public RelayCommand CheckCommand { get; }
-    public RelayCommand SaveCommand { get; }
     public RelayCommand DownloadCommand { get; }
     public RelayCommand ClearCommand { get; }
 
@@ -52,7 +46,7 @@ public sealed class MainViewModel : ObservableObject
         private set
         {
             if (SetProperty(ref report, value))
-                NotifySaveCommands();
+                DownloadCommand.NotifyCanExecuteChanged();
         }
     }
 
@@ -115,33 +109,30 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
-    private async void SaveReport(bool simplified)
+    private async void SaveResult()
     {
         RequestCheckReport? snapshot = Report;
         ExcelSheetSnapshot? source = reportSource;
-        Func<string?>? choosePath = simplified ? selectResultPath : selectReportPath;
-        if (snapshot is null || (simplified && source is null)
-            || choosePath?.Invoke() is not string path || !ReferenceEquals(snapshot, Report))
+        if (snapshot is null || source is null
+            || selectResultPath?.Invoke() is not string path || !ReferenceEquals(snapshot, Report))
             return;
 
         string? requestsPath = Requests.FilePath;
         string? historyPath = History.FilePath;
         using var operation = new CancellationTokenSource();
         activeSave = operation;
-        NotifySaveCommands();
+        DownloadCommand.NotifyCanExecuteChanged();
         SaveMessage = "Сохранение отчёта…";
         try
         {
             await Task.Run(() =>
             {
                 SourceWorkbookGuard.CheckDestination(path, requestsPath, historyPath);
-                if (simplified)
-                    exporter.SaveSimplified(snapshot, source!, path, operation.Token);
-                else
-                    exporter.Save(snapshot, path, operation.Token);
+                exporter.SaveSimplified(snapshot, source, path, operation.Token);
             }, operation.Token);
             if (!operation.IsCancellationRequested)
-                SaveMessage = $"Отчёт сохранён: {Path.GetFileName(path)}.";
+                SaveMessage = $"Отчёт сохранён: {Path.GetFileName(path)}."
+                    + (source.IsLegacy ? " Для XLS перенесены значения и числовые форматы. Полный перенос оформления и формул доступен для XLSX." : "");
         }
         catch (OperationCanceledException) when (operation.IsCancellationRequested)
         {
@@ -154,7 +145,7 @@ public sealed class MainViewModel : ObservableObject
         finally
         {
             activeSave = null;
-            NotifySaveCommands();
+            DownloadCommand.NotifyCanExecuteChanged();
         }
     }
 
@@ -172,12 +163,6 @@ public sealed class MainViewModel : ObservableObject
         Results = null;
         reportSource = null;
         Report = null;
-    }
-
-    private void NotifySaveCommands()
-    {
-        SaveCommand.NotifyCanExecuteChanged();
-        DownloadCommand.NotifyCanExecuteChanged();
     }
 
     private void OnFileChanged(object? sender, PropertyChangedEventArgs eventArgs)

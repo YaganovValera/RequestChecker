@@ -94,7 +94,7 @@ public sealed class CheckResultsViewTests
             Conflicts = [new ConflictInfo("000023", "Портал", new DateTime(2026, 6, 12), new DateTime(2026, 6, 13))]
         };
         var report = new RequestCheckReport([result], [new ExistingRequestError("000049", 7, ["Причина ошибки истории."])]);
-        var model = new CheckReportViewModel(report) { SelectedResult = result };
+        var model = new CheckReportViewModel(report);
         var view = new CheckResultsView { DataContext = model };
         var window = new Window
         {
@@ -114,9 +114,17 @@ public sealed class CheckResultsViewTests
             Assert.AreEqual("Request.UserEmail", grid.Columns[1].SortMemberPath);
             VerifyCopy(Find<TextBox>(grid).Single(text => text.Text == "user@example.test"), 0, 4, "user");
             var details = (Border)view.FindName("DetailsPanel");
+            VerifyEmptyDetails(details);
+
+            grid.SelectedItem = result;
+            Arrange(window);
             VerifyCopy(Find<TextBox>(details).Single(text => text.Text.EndsWith("000023")), 9, 6, "000023");
             VerifyCopy(Find<TextBox>(details).Single(text => text.Text == "Портал"), 0, 6, "Портал");
             VerifyCopy(Find<TextBox>(details).Single(text => text.Text == "Причина ошибки записи."), 0, 7, "Причина");
+
+            grid.SelectedItem = null;
+            Arrange(window);
+            VerifyEmptyDetails(details);
 
             Find<TabControl>(view).Single().SelectedIndex = 1;
             Arrange(window);
@@ -129,6 +137,12 @@ public sealed class CheckResultsViewTests
         {
             window.Close();
         }
+    }
+
+    private static void VerifyEmptyDetails(Border panel)
+    {
+        CollectionAssert.AreEqual(new[] { "Выберите строку, чтобы увидеть детали." },
+            Find<TextBlock>(panel).Where(text => text.IsVisible).Select(text => text.Text).ToArray());
     }
 
     private static void VerifyCopy(TextBox text, int start, int length, string expected)

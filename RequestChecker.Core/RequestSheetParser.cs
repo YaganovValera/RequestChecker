@@ -44,7 +44,8 @@ public sealed class RequestSheetParser(ExcelWorkbookReader reader)
         Action<List<ParsedRow<T>>, CancellationToken>? validateDuplicates, bool preserveSource,
         CancellationToken cancellationToken)
     {
-        IReadOnlyList<ExcelRow> source = reader.ReadSheet(path, sheetName, preserveSource, cancellationToken);
+        ExcelSheetSnapshot? snapshot = preserveSource ? reader.ReadSnapshot(path, sheetName, cancellationToken) : null;
+        IReadOnlyList<ExcelRow> source = snapshot?.Rows ?? reader.ReadSheet(path, sheetName, cancellationToken);
         if (source.Count == 0)
             return new(0, [], ["Лист пуст. Добавьте строку заголовков и строки с данными."]);
 
@@ -99,7 +100,7 @@ public sealed class RequestSheetParser(ExcelWorkbookReader reader)
 
         return new(total, rows.AsReadOnly(), [])
         {
-            SourceSheet = preserveSource ? new ExcelSheetSnapshot(sheetName, source) : null
+            SourceSheet = snapshot
         };
     }
 

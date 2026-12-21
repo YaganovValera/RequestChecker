@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using ClosedXML.Excel;
 using ExcelDataReader;
 using static RequestChecker.Core.RequestSheetParser;
@@ -8,11 +9,11 @@ namespace RequestChecker.Core;
 public sealed class XlsxReportExporter
 {
     private const int MaxRows = 1_048_576;
-    private const int MaxColumns = 16_384;
-    private const int MaxTextLength = 32_767;
+    internal const int MaxColumns = 16_384;
+    internal const int MaxTextLength = 32_767;
     private const string DateTimeFormat = "dd.mm.yyyy hh:mm:ss";
-    private const string ResultHeader = "Результат проверки";
-    private const string ConflictsHeader = "Конфликтующие заявки";
+    internal const string ResultHeader = "Результат проверки";
+    internal const string ConflictsHeader = "Конфликтующие заявки";
 
     public void Save(RequestCheckReport report, string path, CancellationToken cancellationToken = default)
     {
@@ -25,10 +26,65 @@ public sealed class XlsxReportExporter
     public void SaveSimplified(RequestCheckReport report, ExcelSheetSnapshot source, string path,
         CancellationToken cancellationToken = default)
     {
-        SaveWorkbook(path, workbook => WriteSimplifiedSheet(workbook, report, source, cancellationToken), cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.Equals(Path.GetFullPath(path), source.Path, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Выберите отдельный путь для выгрузки. Исходная книга останется без изменений.");
+
+        using FileStream original = OpenVerifiedSource(source, cancellationToken);
+        if (source.IsLegacy)
+        {
+            SaveWorkbook(path, workbook => WriteLegacySheet(workbook, report, source, cancellationToken), cancellationToken);
+            return;
+        }
+
+        SaveAtomically(path, output =>
+        {
+            original.CopyTo(output);
+            cancellationToken.ThrowIfCancellationRequested();
+            output.Position = 0;
+            XlsxWorkbookResultWriter.Write(output, report, source, cancellationToken);
+        }, cancellationToken);
     }
 
-    private static void SaveWorkbook(string path, Action<XLWorkbook> write, CancellationToken cancellationToken)
+    private static FileStream OpenVerifiedSource(ExcelSheetSnapshot source, CancellationToken cancellationToken)
+    {
+        FileStream original;
+        try
+        {
+            original = File.Open(source.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new IOException("Исходный файл больше недоступен. Загрузите книгу и повторите проверку.", exception);
+        }
+
+        try
+        {
+            byte[] fingerprint = SHA256.HashData(original);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!fingerprint.AsSpan().SequenceEqual(source.Fingerprint))
+                throw new IOException("Исходный файл изменился. Загрузите его заново и повторите проверку.");
+
+            original.Position = 0;
+            return original;
+        }
+        catch
+        {
+            original.Dispose();
+            throw;
+        }
+    }
+
+    private static void SaveWorkbook(string path, Action<XLWorkbook> write, CancellationToken cancellationToken) =>
+        SaveAtomically(path, output =>
+        {
+            using var workbook = new XLWorkbook();
+            write(workbook);
+            cancellationToken.ThrowIfCancellationRequested();
+            workbook.SaveAs(output);
+        }, cancellationToken);
+
+    private static void SaveAtomically(string path, Action<FileStream> write, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         string destination = Path.GetFullPath(path);
@@ -39,12 +95,9 @@ public sealed class XlsxReportExporter
         string temporaryPath = Path.Combine(Path.GetDirectoryName(destination)!, $".requestchecker-{Guid.NewGuid():N}.tmp");
         try
         {
-            using (var workbook = new XLWorkbook())
+            using (var output = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
             {
-                write(workbook);
-                cancellationToken.ThrowIfCancellationRequested();
-                using var output = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
-                workbook.SaveAs(output);
+                write(output);
                 output.Flush(flushToDisk: true);
             }
 
@@ -58,7 +111,7 @@ public sealed class XlsxReportExporter
         }
     }
 
-    private static void WriteSimplifiedSheet(XLWorkbook workbook, RequestCheckReport report,
+    private static void WriteLegacySheet(XLWorkbook workbook, RequestCheckReport report,
         ExcelSheetSnapshot source, CancellationToken cancellationToken)
     {
         if (source.Rows.Count != report.Results.Count + 1)
@@ -125,6 +178,8 @@ public sealed class XlsxReportExporter
             WriteText(sheet.Cell(rowNumber, conflictsColumn),
                 string.Join('\n', result.Conflicts.Select(conflict => conflict.RequestNumber)));
         }
+
+        sheet.Range(header.SourceRowNumber, 1, source.Rows[^1].SourceRowNumber, columnCount).SetAutoFilter();
     }
 
     private static void WriteWorkbook(XLWorkbook workbook, RequestCheckReport report, CancellationToken cancellationToken)

@@ -81,7 +81,7 @@ public sealed class CheckReportViewModelTests
     }
 
     [STATestMethod]
-    public void SaveCommandExportsUnfilteredReportHandlesCancellationAndProtectsInput()
+    public void DownloadExportsUnfilteredReportHandlesCancellationAndProtectsInput()
     {
         var oldContext = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
@@ -92,8 +92,7 @@ public sealed class CheckReportViewModelTests
             File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "date-times.xlsx"), input);
             byte[] original = File.ReadAllBytes(input);
             string? destination = null;
-            var main = new MainViewModel(() => input, () => destination, () => destination);
-            Assert.IsFalse(main.SaveCommand.CanExecute(null));
+            var main = new MainViewModel(() => input, () => destination);
             Assert.IsFalse(main.DownloadCommand.CanExecute(null));
             LoadAndCheck();
             RequestCheckReport report = main.Report!;
@@ -102,23 +101,9 @@ public sealed class CheckReportViewModelTests
             view.ResultsView.SortDescriptions.Add(new SortDescription(nameof(CheckResult.SourceRowNumber), ListSortDirection.Descending));
             Assert.IsFalse(view.HasVisibleResults);
 
-            main.SaveCommand.Execute(null);
-            Assert.IsNull(main.SaveMessage);
             main.DownloadCommand.Execute(null);
             Assert.IsNull(main.SaveMessage);
             CollectionAssert.AreEqual(new[] { input }, Directory.GetFiles(directory.Path));
-
-            destination = directory.File("report.xlsx");
-            main.SaveCommand.Execute(null);
-            WaitUntil(() => main.SaveCommand.CanExecute(null));
-            StringAssert.Contains(main.SaveMessage!, "Отчёт сохранён");
-            using (var workbook = new XLWorkbook(destination))
-            {
-                var sheet = workbook.Worksheet("Результаты");
-                Assert.AreEqual(report.Results.Count + 1, sheet.LastRowUsed()!.RowNumber());
-                CollectionAssert.AreEqual(report.Results.Select(result => result.SourceRowNumber).ToArray(),
-                    Enumerable.Range(2, report.Results.Count).Select(row => sheet.Cell(row, 9).GetValue<int>()).ToArray());
-            }
 
             destination = directory.File("result.xlsx");
             main.DownloadCommand.Execute(null);
@@ -126,7 +111,8 @@ public sealed class CheckReportViewModelTests
             StringAssert.Contains(main.SaveMessage!, "Отчёт сохранён");
             using (var workbook = new XLWorkbook(destination))
             {
-                Assert.AreEqual(1, workbook.Worksheets.Count);
+                CollectionAssert.AreEqual(new[] { "Проверка", "История" },
+                    workbook.Worksheets.Select(sheet => sheet.Name).ToArray());
                 var sheet = workbook.Worksheet("Проверка");
                 Assert.AreEqual(23, sheet.LastRowUsed()!.RowNumber());
                 Assert.AreEqual("Результат проверки", sheet.Cell(1, 8).GetString());
@@ -140,16 +126,27 @@ public sealed class CheckReportViewModelTests
             StringAssert.Contains(main.SaveMessage!, "Исходная книга Excel");
             CollectionAssert.AreEqual(original, File.ReadAllBytes(input));
 
-            destination = directory.File("report.xlsx");
+            destination = directory.File("result.xlsx");
             using (File.Open(destination, FileMode.Open, FileAccess.Read, FileShare.None))
             {
-                main.SaveCommand.Execute(null);
-                WaitUntil(() => main.SaveCommand.CanExecute(null));
+                main.DownloadCommand.Execute(null);
+                WaitUntil(() => main.DownloadCommand.CanExecute(null));
                 StringAssert.Contains(main.SaveMessage!, "Не удалось сохранить отчёт");
             }
 
+            using (var changed = new XLWorkbook(input))
+            {
+                changed.Worksheet("Проверка").Cell("A15").Value = "Изменённая услуга";
+                changed.Save();
+            }
+            destination = directory.File("stale.xlsx");
+            main.DownloadCommand.Execute(null);
+            WaitUntil(() => main.DownloadCommand.CanExecute(null));
+            StringAssert.Contains(main.SaveMessage!, "повторите проверку");
+            Assert.IsFalse(File.Exists(destination));
+            File.WriteAllBytes(input, original);
+
             main.ClearCommand.Execute(null);
-            Assert.IsFalse(main.SaveCommand.CanExecute(null));
             Assert.IsFalse(main.DownloadCommand.CanExecute(null));
             LoadAndCheck();
             Assert.AreNotSame(report, main.Report);
@@ -164,7 +161,7 @@ public sealed class CheckReportViewModelTests
                 main.History.SelectedSheet = "История";
                 WaitUntil(() => main.CheckCommand.CanExecute(null));
                 main.CheckCommand.Execute(null);
-                WaitUntil(() => main.SaveCommand.CanExecute(null));
+                WaitUntil(() => main.DownloadCommand.CanExecute(null));
             }
         }
         finally

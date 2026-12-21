@@ -46,7 +46,8 @@ public sealed class SimplifiedReportExporterTests
             sheet.Cell(5, 1).Value = "=1+2";
             sheet.Cell(9, 1).Value = XLError.DivisionByZero;
             sheet.Cell(9, 4).Value = "ошибочная дата";
-            workbook.AddWorksheet("Другой лист").Cell("A1").Value = "Прочие данные";
+            sheet.Cell(5, 10).FormulaA1 = "2+3";
+            workbook.AddWorksheet("Другой лист").Cell("A1").FormulaA1 = "1+2";
             workbook.SaveAs(input);
         }
 
@@ -62,20 +63,23 @@ public sealed class SimplifiedReportExporterTests
 
         CollectionAssert.AreEqual(sourceBytes, File.ReadAllBytes(input));
         using var reopened = new XLWorkbook(output);
-        Assert.AreEqual(1, reopened.Worksheets.Count);
+        Assert.AreEqual(2, reopened.Worksheets.Count);
+        Assert.AreEqual("1+2", reopened.Worksheet("Другой лист").Cell("A1").FormulaA1);
         var result = reopened.Worksheet("Входящие");
-        Assert.AreEqual(13, result.LastColumnUsed()!.ColumnNumber());
+        Assert.AreEqual(14, result.LastColumnUsed()!.ColumnNumber());
         Assert.AreEqual(3, result.FirstRowUsed()!.RowNumber());
         Assert.AreEqual(9, result.LastRowUsed()!.RowNumber());
         Assert.IsTrue(result.Row(6).IsEmpty());
-        Assert.AreEqual("Результат проверки", result.Cell("C3").GetString());
-        Assert.AreEqual("Конфликтующие заявки", result.Cell("L3").GetString());
-        Assert.AreEqual("Флаг", result.Cell("M3").GetString());
+        Assert.AreEqual("  РЕЗУЛЬТАТ\nпроверки  ", result.Cell("C3").GetString());
+        Assert.AreEqual("Результат проверки", result.Cell("L3").GetString());
+        Assert.AreEqual("Конфликтующие   заявки", result.Cell("M3").GetString());
+        Assert.AreEqual("Флаг", result.Cell("N3").GetString());
         Assert.AreEqual("Конфликт найден", result.Cell("C5").GetString());
-        Assert.AreEqual("00000012\n00000003", result.Cell("L5").GetString());
-        Assert.IsTrue(result.Cell("L5").Style.Alignment.WrapText);
+        Assert.AreEqual("Конфликт найден", result.Cell("L5").GetString());
+        Assert.AreEqual("00000012\n00000003", result.Cell("M5").GetString().ReplaceLineEndings("\n"));
+        Assert.IsTrue(result.Cell("M5").Style.Alignment.WrapText);
         Assert.AreEqual("Некорректные данные", result.Cell("C9").GetString());
-        Assert.IsTrue(result.Cell("L9").IsEmpty());
+        Assert.IsTrue(result.Cell("M9").IsEmpty());
         Assert.AreEqual("=1+2", result.Cell("A5").GetString());
         Assert.IsFalse(result.Cell("A5").HasFormula);
         Assert.AreEqual(XLError.DivisionByZero, result.Cell("A9").GetError());
@@ -85,7 +89,8 @@ public sealed class SimplifiedReportExporterTests
         Assert.AreEqual("ошибочная дата", result.Cell("D9").GetString());
         Assert.AreEqual(5d, result.Cell("K5").GetDouble());
         Assert.AreEqual("000005", result.Cell("K5").GetFormattedString());
-        Assert.IsTrue(result.Cell("M5").GetBoolean());
+        Assert.IsTrue(result.Cell("N5").GetBoolean());
+        Assert.AreEqual("2+3", result.Cell("J5").FormulaA1);
     }
 
     [TestMethod]
@@ -103,7 +108,7 @@ public sealed class SimplifiedReportExporterTests
         new XlsxReportExporter().SaveSimplified(report, source, output);
 
         using var reopened = new XLWorkbook(output);
-        Assert.AreEqual(1, reopened.Worksheets.Count);
+        Assert.AreEqual(format == "xls" ? 1 : 7, reopened.Worksheets.Count);
         var sheet = reopened.Worksheet("Проверка");
         int originalColumns = source.Rows.Max(row => row.Cells.Count);
         int headerRow = source.Rows[0].SourceRowNumber;

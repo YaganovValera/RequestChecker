@@ -370,6 +370,15 @@
                     <Border x:Name="DetailsPanel" Grid.Column="1" Margin="10,0,0,0" Style="{StaticResource Panel}">
                         <Grid>
                             <ScrollViewer Padding="12,10" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <ScrollViewer.Style>
+                                    <Style TargetType="ScrollViewer">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Details}" Value="{x:Null}">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ScrollViewer.Style>
                                 <ContentControl Content="{Binding Details}" ContentTemplate="{StaticResource RecordDetails}" />
                             </ScrollViewer>
                             <TextBlock Text="Выберите строку, чтобы увидеть детали."
