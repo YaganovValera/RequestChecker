@@ -3,7 +3,11 @@ namespace RequestChecker.Core;
 public sealed record ValidatedRow<T>(
     T Record,
     IReadOnlyList<string> Errors,
-    IReadOnlyDictionary<string, object?>? InvalidRowValues);
+    IReadOnlyDictionary<string, object?>? InvalidRowValues)
+{
+    internal string? SourceStartDateFormat { get; init; }
+    internal string? SourceEndDateFormat { get; init; }
+}
 
 public sealed class SheetValidationResult<T>
 {

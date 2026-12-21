@@ -10,4 +10,6 @@ public sealed record CheckResult(
     public int SourceRowNumber => Request.SourceRowNumber;
 
     public IReadOnlyDictionary<string, object?>? InvalidRowValues { get; init; }
+    internal string? SourceStartDateFormat { get; init; }
+    internal string? SourceEndDateFormat { get; init; }
 }

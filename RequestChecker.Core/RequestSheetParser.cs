@@ -1,19 +1,20 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Net.Mail;
+using ExcelDataReader;
 
 namespace RequestChecker.Core;
 
 public sealed class RequestSheetParser(ExcelWorkbookReader reader)
 {
-    private const string Service = "Услуга";
-    private const string StartDate = "Дата и время начала предоставления доступа";
-    private const string EndDate = "Дата и время окончания предоставления доступа";
-    private const string ExecutiveAuthority = "Наименование ОИВ";
-    private const string SubordinateOrganization = "Наименование подведомственной организации";
-    private const string SubordinateOrganizationAlias = "Наименование подвед. орг.";
-    private const string Initiator = "Инициатор";
-    private const string UserEmail = "Электронная почта пользователя";
+    internal const string Service = "Услуга";
+    internal const string StartDate = "Дата и время начала предоставления доступа";
+    internal const string EndDate = "Дата и время окончания предоставления доступа";
+    internal const string ExecutiveAuthority = "Наименование ОИВ";
+    internal const string SubordinateOrganization = "Наименование подведомственной организации";
+    internal const string SubordinateOrganizationAlias = "Наименование подвед. орг.";
+    internal const string Initiator = "Инициатор";
+    internal const string UserEmail = "Электронная почта пользователя";
     private const string RequestNumber = "Номер Заявки";
     private const string Status = "Статус";
 
@@ -62,7 +63,9 @@ public sealed class RequestSheetParser(ExcelWorkbookReader reader)
             List<string> errors = [];
             foreach (string header in headers)
             {
-                if (row.Text(header).Length == 0)
+                if (row.Value(header) is CellError)
+                    errors.Add($"{row.Location}: столбец «{header}» содержит значение ошибки Excel.");
+                else if (row.Text(header).Length == 0)
                     errors.Add(header is StartDate or EndDate
                         ? $"{row.Location}: столбец «{header}» не заполнен."
                         : $"Столбец «{header}»: обязательное поле не заполнено.");
@@ -86,7 +89,11 @@ public sealed class RequestSheetParser(ExcelWorkbookReader reader)
         {
             cancellationToken.ThrowIfCancellationRequested();
             rows.Add(new ValidatedRow<T>(item.Record, item.Errors.AsReadOnly(),
-                item.Errors.Count == 0 ? null : item.Input.CopyValues()));
+                item.Errors.Count == 0 ? null : item.Input.CopyValues())
+            {
+                SourceStartDateFormat = item.Errors.Count == 0 ? null : item.Input.DateFormat(StartDate),
+                SourceEndDateFormat = item.Errors.Count == 0 ? null : item.Input.DateFormat(EndDate)
+            });
         }
 
         return new(total, rows.AsReadOnly(), []);
@@ -212,7 +219,7 @@ public sealed class RequestSheetParser(ExcelWorkbookReader reader)
 
         public string? DateFormat(string header) => row.DateFormats?.GetValueOrDefault(columns[header]);
 
-        public string Text(string header) => ToText(Value(header));
+        public string Text(string header) => Value(header) is CellError ? "" : ToText(Value(header));
 
         public IReadOnlyDictionary<string, object?> CopyValues() => new ReadOnlyDictionary<string, object?>(
             columns.Keys.ToDictionary(header => header, Value, StringComparer.Ordinal));

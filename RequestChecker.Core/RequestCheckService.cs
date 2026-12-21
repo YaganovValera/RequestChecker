@@ -48,7 +48,9 @@ public sealed class RequestCheckService
             if (row.Errors.Count > 0)
                 results.Add(new CheckResult(request, CheckStatus.InvalidData, row.Errors, [], [])
                 {
-                    InvalidRowValues = row.InvalidRowValues
+                    InvalidRowValues = row.InvalidRowValues,
+                    SourceStartDateFormat = row.SourceStartDateFormat,
+                    SourceEndDateFormat = row.SourceEndDateFormat
                 });
             else if (!users.TryGetValue(request.UserEmail.Trim(), out var services))
                 results.Add(new CheckResult(request, CheckStatus.UserNotFound, [], [], []));

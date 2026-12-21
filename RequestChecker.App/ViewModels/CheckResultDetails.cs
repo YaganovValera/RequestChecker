@@ -12,9 +12,7 @@ public sealed class HistoryErrorDetails
         RequestNumber = string.IsNullOrWhiteSpace(error.RequestNumber) ? "—" : error.RequestNumber;
         SourceRowNumber = error.SourceRowNumber;
         Location = error.Location;
-        string prefix = $"{Location}: ";
-        Reasons = string.Join(Environment.NewLine, error.Reasons.Select(reason =>
-            reason.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? reason[prefix.Length..] : reason));
+        Reasons = string.Join(Environment.NewLine, error.GetReasonsWithoutLocation());
     }
 
     public string RequestNumber { get; }

@@ -101,6 +101,7 @@
         <DockPanel Margin="0,0,0,11">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
                 <Button Content="Очистить" Command="{Binding ClearCommand}" MinWidth="88" Margin="0,0,8,0" />
+                <Button Content="Сохранить отчёт" Command="{Binding SaveCommand}" MinWidth="126" Margin="0,0,8,0" />
                 <Button Content="Запустить проверку" Command="{Binding CheckCommand}" MinWidth="160"
                         Style="{StaticResource PrimaryButton}" />
             </StackPanel>
@@ -108,6 +109,18 @@
                 <TextBlock Text="Проверка заявок" FontSize="26" FontWeight="SemiBold" />
                 <TextBlock Text="{Binding ResultMessage}" Foreground="{StaticResource MutedBrush}"
                            TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                <TextBlock Text="{Binding SaveMessage}" Foreground="{StaticResource MutedBrush}"
+                           TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding SaveMessage}" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
             </StackPanel>
         </DockPanel>
 

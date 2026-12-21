@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.IO;
 using RequestChecker.Core;
 
 namespace RequestChecker.App.ViewModels;
@@ -6,19 +7,25 @@ namespace RequestChecker.App.ViewModels;
 public sealed class MainViewModel : ObservableObject
 {
     private readonly RequestCheckService checkService = new();
+    private readonly XlsxReportExporter exporter = new();
+    private readonly Func<string?>? selectReportPath;
     private CancellationTokenSource? activeCheck;
+    private CancellationTokenSource? activeSave;
     private RequestCheckReport? report;
     private CheckReportViewModel? results;
     private string resultMessage = "Загрузите оба файла и выберите листы для проверки.";
+    private string? saveMessage;
 
-    public MainViewModel(Func<string?> selectFile)
+    public MainViewModel(Func<string?> selectFile, Func<string?>? selectReportPath = null)
     {
+        this.selectReportPath = selectReportPath;
         var reader = new ExcelWorkbookReader();
         var parser = new RequestSheetParser(reader);
         Requests = new ExcelFileViewModel<RequestToCheck>("Заявки для проверки", selectFile, reader, parser.ParseRequestsToCheck);
         History = new ExcelFileViewModel<ExistingRequest>("Ранее созданные заявки", selectFile, reader, parser.ParseExistingRequests);
 
         CheckCommand = new RelayCommand(CheckRequests, () => activeCheck is null && Requests.IsLoaded && History.IsLoaded);
+        SaveCommand = new RelayCommand(SaveReport, () => Report is not null && activeSave is null && selectReportPath is not null);
         ClearCommand = new RelayCommand(Clear, () => true);
 
         Requests.PropertyChanged += OnFileChanged;
@@ -28,12 +35,17 @@ public sealed class MainViewModel : ObservableObject
     public ExcelFileViewModel<RequestToCheck> Requests { get; }
     public ExcelFileViewModel<ExistingRequest> History { get; }
     public RelayCommand CheckCommand { get; }
+    public RelayCommand SaveCommand { get; }
     public RelayCommand ClearCommand { get; }
 
     public RequestCheckReport? Report
     {
         get => report;
-        private set => SetProperty(ref report, value);
+        private set
+        {
+            if (SetProperty(ref report, value))
+                SaveCommand.NotifyCanExecuteChanged();
+        }
     }
 
     public CheckReportViewModel? Results
@@ -46,6 +58,12 @@ public sealed class MainViewModel : ObservableObject
     {
         get => resultMessage;
         private set => SetProperty(ref resultMessage, value);
+    }
+
+    public string? SaveMessage
+    {
+        get => saveMessage;
+        private set => SetProperty(ref saveMessage, value);
     }
 
     private void Clear()
@@ -88,6 +106,43 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
+    private async void SaveReport()
+    {
+        RequestCheckReport? snapshot = Report;
+        if (snapshot is null || selectReportPath?.Invoke() is not string path || !ReferenceEquals(snapshot, Report))
+            return;
+
+        string? requestsPath = Requests.FilePath;
+        string? historyPath = History.FilePath;
+        using var operation = new CancellationTokenSource();
+        activeSave = operation;
+        SaveCommand.NotifyCanExecuteChanged();
+        SaveMessage = "Сохранение отчёта…";
+        try
+        {
+            await Task.Run(() =>
+            {
+                SourceWorkbookGuard.CheckDestination(path, requestsPath, historyPath);
+                exporter.Save(snapshot, path, operation.Token);
+            }, operation.Token);
+            if (!operation.IsCancellationRequested)
+                SaveMessage = $"Отчёт сохранён: {Path.GetFileName(path)}.";
+        }
+        catch (OperationCanceledException) when (operation.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            if (!operation.IsCancellationRequested)
+                SaveMessage = $"Не удалось сохранить отчёт. {exception.Message}";
+        }
+        finally
+        {
+            activeSave = null;
+            SaveCommand.NotifyCanExecuteChanged();
+        }
+    }
+
     private void ResetCheck()
     {
         activeCheck?.Cancel();
@@ -97,6 +152,8 @@ public sealed class MainViewModel : ObservableObject
 
     private void ClearReport()
     {
+        activeSave?.Cancel();
+        SaveMessage = null;
         Results = null;
         Report = null;
     }

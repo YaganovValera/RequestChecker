@@ -5,6 +5,14 @@
 .nuget/
 .dotnet-cli/
 TestResults/
+[Pp]ublish/
+[Aa]rtifacts/
+*.dump
+*.dump.*
+RequestCheckerTests/
+requestchecker-sample-*/
+production-data/
+production-exports/
 *.user
 *.suo
 *.binlog

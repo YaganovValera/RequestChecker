@@ -5,6 +5,13 @@ public sealed record ExistingRequestError(string RequestNumber, int SourceRowNum
     public string Location => string.IsNullOrWhiteSpace(RequestNumber)
         ? $"Строка {SourceRowNumber}"
         : $"Заявка № {RequestNumber}, строка {SourceRowNumber}";
+
+    public IEnumerable<string> GetReasonsWithoutLocation()
+    {
+        string prefix = $"{Location}: ";
+        return Reasons.Select(reason =>
+            reason.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? reason[prefix.Length..] : reason);
+    }
 }
 
 public sealed record RequestCheckReport(

@@ -11,7 +11,7 @@ public sealed class CheckReportViewModel : ObservableObject
 {
     private static readonly IReadOnlyList<CheckStatusOption> Options = Array.AsReadOnly(
         new[] { new CheckStatusOption(null, "Все статусы") }
-            .Concat(Enum.GetValues<CheckStatus>().Select(status => new CheckStatusOption(status, StatusLabel(status))))
+            .Concat(Enum.GetValues<CheckStatus>().Select(status => new CheckStatusOption(status, CheckStatusText.Label(status))))
             .ToArray());
 
     private CheckStatusOption statusFilter = Options[0];
@@ -95,13 +95,4 @@ public sealed class CheckReportViewModel : ObservableObject
             SelectedResult = null;
         NotifyPropertyChanged(nameof(HasVisibleResults));
     }
-
-    public static string StatusLabel(CheckStatus status) => status switch
-    {
-        CheckStatus.ConflictFound => "Конфликт найден",
-        CheckStatus.NoConflict => "Конфликт не найден",
-        CheckStatus.UserNotFound => "Пользователь не найден",
-        CheckStatus.InvalidData => "Некорректные данные",
-        _ => throw new ArgumentOutOfRangeException(nameof(status))
-    };
 }

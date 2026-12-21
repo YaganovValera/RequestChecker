@@ -7,7 +7,7 @@ namespace RequestChecker.App.ViewModels;
 public sealed class CheckStatusLabelConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
-        value is CheckStatus status ? CheckReportViewModel.StatusLabel(status) : "";
+        value is CheckStatus status ? CheckStatusText.Label(status) : "";
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
         Binding.DoNothing;

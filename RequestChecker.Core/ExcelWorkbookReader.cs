@@ -96,7 +96,7 @@ public sealed class ExcelWorkbookReader
             bool hasData = false;
             for (int column = 0; column < reader.FieldCount; column++)
             {
-                object? value = reader.GetValue(column);
+                object? value = reader.GetValue(column) ?? reader.GetCellError(column);
                 if (value is null or DBNull)
                     continue;
 

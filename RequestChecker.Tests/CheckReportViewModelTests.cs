@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows.Threading;
+using ClosedXML.Excel;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using RequestChecker.App.ViewModels;
 using RequestChecker.Core;
@@ -72,6 +73,81 @@ public sealed class CheckReportViewModelTests
         try
         {
             VerifyReportLifecycle();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(oldContext);
+        }
+    }
+
+    [STATestMethod]
+    public void SaveCommandExportsUnfilteredReportHandlesCancellationAndProtectsInput()
+    {
+        var oldContext = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        using var directory = new XlsxReportExporterTests.ExportDirectory();
+        try
+        {
+            string input = directory.File("input.xlsx");
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "date-times.xlsx"), input);
+            byte[] original = File.ReadAllBytes(input);
+            string? destination = null;
+            var main = new MainViewModel(() => input, () => destination);
+            Assert.IsFalse(main.SaveCommand.CanExecute(null));
+            LoadAndCheck();
+            RequestCheckReport report = main.Report!;
+            var view = main.Results!;
+            view.SearchText = "No matching records";
+            view.ResultsView.SortDescriptions.Add(new SortDescription(nameof(CheckResult.SourceRowNumber), ListSortDirection.Descending));
+            Assert.IsFalse(view.HasVisibleResults);
+
+            main.SaveCommand.Execute(null);
+            Assert.IsNull(main.SaveMessage);
+            CollectionAssert.AreEqual(new[] { input }, Directory.GetFiles(directory.Path));
+
+            destination = directory.File("report.xlsx");
+            main.SaveCommand.Execute(null);
+            WaitUntil(() => main.SaveCommand.CanExecute(null));
+            StringAssert.Contains(main.SaveMessage!, "Отчёт сохранён");
+            using (var workbook = new XLWorkbook(destination))
+            {
+                var sheet = workbook.Worksheet("Результаты");
+                Assert.AreEqual(report.Results.Count + 1, sheet.LastRowUsed()!.RowNumber());
+                CollectionAssert.AreEqual(report.Results.Select(result => result.SourceRowNumber).ToArray(),
+                    Enumerable.Range(2, report.Results.Count).Select(row => sheet.Cell(row, 9).GetValue<int>()).ToArray());
+            }
+
+            destination = input;
+            main.SaveCommand.Execute(null);
+            WaitUntil(() => main.SaveCommand.CanExecute(null));
+            StringAssert.Contains(main.SaveMessage!, "Исходная книга Excel");
+            CollectionAssert.AreEqual(original, File.ReadAllBytes(input));
+
+            destination = directory.File("report.xlsx");
+            using (File.Open(destination, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                main.SaveCommand.Execute(null);
+                WaitUntil(() => main.SaveCommand.CanExecute(null));
+                StringAssert.Contains(main.SaveMessage!, "Не удалось сохранить отчёт");
+            }
+
+            main.ClearCommand.Execute(null);
+            Assert.IsFalse(main.SaveCommand.CanExecute(null));
+            LoadAndCheck();
+            Assert.AreNotSame(report, main.Report);
+            Assert.AreEqual(report.Results.Count, main.Report!.Results.Count);
+            CollectionAssert.AreEqual(original, File.ReadAllBytes(input));
+
+            void LoadAndCheck()
+            {
+                main.Requests.SelectFileCommand.Execute(null);
+                main.History.SelectFileCommand.Execute(null);
+                WaitUntil(() => main.Requests.IsLoaded && main.History.HasSheets);
+                main.History.SelectedSheet = "История";
+                WaitUntil(() => main.CheckCommand.CanExecute(null));
+                main.CheckCommand.Execute(null);
+                WaitUntil(() => main.SaveCommand.CanExecute(null));
+            }
         }
         finally
         {
