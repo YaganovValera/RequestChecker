@@ -24,28 +24,28 @@ public sealed class RequestSheetParser(ExcelWorkbookReader reader)
     private static readonly string[] DateFormats = ["dd.MM.yyyy HH:mm:ss", "dd.MM.yyyy HH:mm"];
 
     public SheetValidationResult<RequestToCheck> ParseRequestsToCheck(string path, string sheetName,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, string? password = null)
     {
         return Parse<RequestToCheck>(path, sheetName, ToCheckHeaders, (row, start, end) => new RequestToCheck(
             row.Text(Service), start, end, row.Text(ExecutiveAuthority), row.Text(SubordinateOrganization),
-            row.Text(Initiator), row.Text(UserEmail), row.SourceRowNumber), MarkDuplicates, preserveSource: true, cancellationToken);
+            row.Text(Initiator), row.Text(UserEmail), row.SourceRowNumber), MarkDuplicates, preserveSource: true, cancellationToken, password);
     }
 
     public SheetValidationResult<ExistingRequest> ParseExistingRequests(string path, string sheetName,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, string? password = null)
     {
         return Parse<ExistingRequest>(path, sheetName, ExistingHeaders, (row, start, end) => new ExistingRequest(
             row.Text(RequestNumber), row.Text(Service), start, end, row.Text(Status),
-            row.Text(UserEmail), row.SourceRowNumber), null, preserveSource: false, cancellationToken);
+            row.Text(UserEmail), row.SourceRowNumber), null, preserveSource: false, cancellationToken, password);
     }
 
     private SheetValidationResult<T> Parse<T>(string path, string sheetName, string[] headers,
         Func<RequestRow, DateTime?, DateTime?, T> createRecord,
         Action<List<ParsedRow<T>>, CancellationToken>? validateDuplicates, bool preserveSource,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string? password)
     {
-        ExcelSheetSnapshot? snapshot = preserveSource ? reader.ReadSnapshot(path, sheetName, cancellationToken) : null;
-        IReadOnlyList<ExcelRow> source = snapshot?.Rows ?? reader.ReadSheet(path, sheetName, cancellationToken);
+        ExcelSheetSnapshot? snapshot = preserveSource ? reader.ReadSnapshot(path, sheetName, cancellationToken, password) : null;
+        IReadOnlyList<ExcelRow> source = snapshot?.Rows ?? reader.ReadSheet(path, sheetName, cancellationToken, password);
         if (source.Count == 0)
             return new(0, [], ["Лист пуст. Добавьте строку заголовков и строки с данными."]);
 

@@ -7,7 +7,9 @@ public sealed class ExcelFileViewModel<T> : ObservableObject
 {
     private readonly Func<string?> selectFile;
     private readonly ExcelWorkbookReader reader;
-    private readonly Func<string, string, CancellationToken, SheetValidationResult<T>> validate;
+    private readonly Func<string, string, CancellationToken, string?, SheetValidationResult<T>> validate;
+    private readonly Func<string, bool, string?>? requestPassword;
+    private string? password;
     private CancellationTokenSource? activeOperation;
     private string? filePath;
     private string status = "Ожидает загрузки";
@@ -17,12 +19,14 @@ public sealed class ExcelFileViewModel<T> : ObservableObject
     private SheetValidationResult<T>? validationResult;
 
     public ExcelFileViewModel(string title, Func<string?> selectFile, ExcelWorkbookReader reader,
-        Func<string, string, CancellationToken, SheetValidationResult<T>> validate)
+        Func<string, string, CancellationToken, string?, SheetValidationResult<T>> validate,
+        Func<string, bool, string?>? requestPassword)
     {
         Title = title;
         this.selectFile = selectFile;
         this.reader = reader;
         this.validate = validate;
+        this.requestPassword = requestPassword;
         SelectFileCommand = new RelayCommand(SelectFile, () => true);
     }
 
@@ -115,6 +119,7 @@ public sealed class ExcelFileViewModel<T> : ObservableObject
     public void Clear()
     {
         CancelOperation();
+        password = null;
         ValidationResult = null;
         ResetSelection();
         FilePath = null;
@@ -129,12 +134,14 @@ public sealed class ExcelFileViewModel<T> : ObservableObject
             return;
 
         CancellationTokenSource operation = BeginOperation("Загрузка файла…");
+        password = null;
         ResetSelection();
         FilePath = path;
         try
         {
-            IReadOnlyList<string> names = await Task.Run(() => reader.ReadSheetNames(path, operation.Token), operation.Token);
-            if (ReferenceEquals(activeOperation, operation))
+            var names = await ReadWithPasswordAsync(path, operation,
+                candidate => reader.ReadSheetNames(path, operation.Token, candidate));
+            if (names is not null && ReferenceEquals(activeOperation, operation))
             {
                 Sheets = names;
                 SelectedSheet = names[0];
@@ -159,8 +166,9 @@ public sealed class ExcelFileViewModel<T> : ObservableObject
         CancellationTokenSource operation = BeginOperation("Проверка данных листа…");
         try
         {
-            SheetValidationResult<T> result = await Task.Run(() => validate(path, sheet, operation.Token), operation.Token);
-            if (ReferenceEquals(activeOperation, operation))
+            var result = await ReadWithPasswordAsync(path, operation,
+                candidate => validate(path, sheet, operation.Token, candidate));
+            if (result is not null && ReferenceEquals(activeOperation, operation))
             {
                 ValidationResult = result;
                 Status = result.StructureErrors.Count > 0
@@ -180,6 +188,38 @@ public sealed class ExcelFileViewModel<T> : ObservableObject
         {
             FinishOperation(operation);
         }
+    }
+
+    private async Task<TResult?> ReadWithPasswordAsync<TResult>(string path, CancellationTokenSource operation,
+        Func<string?, TResult> read) where TResult : class
+    {
+        string? candidate = password;
+        while (ReferenceEquals(activeOperation, operation))
+        {
+            try
+            {
+                TResult result = await Task.Run(() => read(candidate), operation.Token);
+                if (ReferenceEquals(activeOperation, operation))
+                    password = candidate;
+                return result;
+            }
+            catch (ExcelPasswordRequiredException exception) when (requestPassword is not null)
+            {
+                if (!ReferenceEquals(activeOperation, operation))
+                    return null;
+
+                password = null;
+                candidate = requestPassword(Path.GetFileName(path), exception.IncorrectPassword);
+                if (candidate is null)
+                {
+                    if (ReferenceEquals(activeOperation, operation))
+                        Status = "Ввод пароля отменён.";
+                    return null;
+                }
+            }
+        }
+
+        return null;
     }
 
     private void ResetSelection()

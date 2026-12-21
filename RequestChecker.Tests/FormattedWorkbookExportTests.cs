@@ -46,7 +46,10 @@ public sealed class FormattedWorkbookExportTests
         VerifyStyle(before.Cell("I2"), sheet.Cell("J2"));
         VerifyStyle(before.Cell("I2"), sheet.Cell("K2"));
         VerifyStyle(before.Cell("I3"), sheet.Cell("I3"));
-        VerifyStyle(before.Cell("I3"), sheet.Cell("J3"));
+        Assert.AreEqual(before.Cell("I3").Style.Font.FontName, sheet.Cell("J3").Style.Font.FontName);
+        Assert.AreEqual(before.Cell("I3").Style.Border.BottomBorder, sheet.Cell("J3").Style.Border.BottomBorder);
+        Assert.AreEqual(XLColor.FromHtml("#FCE8EB"), sheet.Cell("J3").Style.Fill.BackgroundColor);
+        Assert.AreEqual(XLColor.FromHtml("#E2F3EA"), sheet.Cell("J4").Style.Fill.BackgroundColor);
         VerifyStyle(before.Cell("I3"), sheet.Cell("K3"));
         Assert.AreEqual("Результат проверки", sheet.Cell("J2").GetString());
         Assert.AreEqual("Конфликтующие заявки", sheet.Cell("K2").GetString());
@@ -62,6 +65,7 @@ public sealed class FormattedWorkbookExportTests
             Table table = part.TableDefinitionParts.Single().Table;
             Assert.AreEqual("B2:K4", table.Reference!.Value);
             Assert.AreEqual("B2:K4", table.AutoFilter!.Reference!.Value);
+            Assert.IsTrue(table.AutoFilter.Elements<FilterColumn>().Single(item => item.ColumnId!.Value == 9).HiddenButton!.Value);
             Assert.AreEqual("TableStyleMedium2", table.TableStyleInfo!.Name!.Value);
             Assert.AreEqual(10u, table.TableColumns!.Count!.Value);
             CollectionAssert.AreEqual(new[] { "Результат проверки", "Конфликтующие заявки" },
@@ -73,8 +77,9 @@ public sealed class FormattedWorkbookExportTests
             Assert.IsEmpty(part.TableDefinitionParts.ToArray());
             AutoFilter autoFilter = part.Worksheet.Elements<AutoFilter>().Single();
             Assert.AreEqual("B2:K4", autoFilter.Reference!.Value);
+            Assert.IsTrue(autoFilter.Elements<FilterColumn>().Single(item => item.ColumnId!.Value == 9).HiddenButton!.Value);
             if (filter == "range")
-                Assert.AreEqual(0u, autoFilter.Elements<FilterColumn>().Single().ColumnId!.Value);
+                Assert.IsTrue(autoFilter.Elements<FilterColumn>().Any(item => item.ColumnId!.Value == 0));
         }
 
         string second = directory.File("updated.xlsx");

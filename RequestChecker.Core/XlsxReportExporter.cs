@@ -14,6 +14,14 @@ public sealed class XlsxReportExporter
     private const string DateTimeFormat = "dd.mm.yyyy hh:mm:ss";
     internal const string ResultHeader = "Результат проверки";
     internal const string ConflictsHeader = "Конфликтующие заявки";
+    internal static string StatusColor(CheckStatus status) => status switch
+    {
+        CheckStatus.ConflictFound => "FCE8EB",
+        CheckStatus.NoConflict => "E2F3EA",
+        CheckStatus.UserNotFound => "E9EFFA",
+        CheckStatus.InvalidData => "FFF0D7",
+        _ => throw new ArgumentOutOfRangeException(nameof(status))
+    };
 
     public void Save(RequestCheckReport report, string path, CancellationToken cancellationToken = default)
     {
@@ -31,9 +39,19 @@ public sealed class XlsxReportExporter
             throw new IOException("Выберите отдельный путь для выгрузки. Исходная книга останется без изменений.");
 
         using FileStream original = OpenVerifiedSource(source, cancellationToken);
-        if (source.IsLegacy)
+        if (source.IsLegacy || source.IsEncrypted)
         {
-            SaveWorkbook(path, workbook => WriteLegacySheet(workbook, report, source, cancellationToken), cancellationToken);
+            SaveAtomically(path, output =>
+            {
+                using var workbook = new XLWorkbook();
+                int column = WriteSheetFromValues(workbook, report, source, cancellationToken);
+                workbook.SaveAs(output);
+                output.Position = 0;
+                using var document = DocumentFormat.OpenXml.Packaging.SpreadsheetDocument.Open(output, true);
+                var worksheet = document.WorkbookPart!.WorksheetParts.Single().Worksheet;
+                XlsxWorkbookResultWriter.HideConflictFilters(
+                    worksheet.GetFirstChild<DocumentFormat.OpenXml.Spreadsheet.AutoFilter>()!, 1, [column]);
+            }, cancellationToken);
             return;
         }
 
@@ -111,7 +129,7 @@ public sealed class XlsxReportExporter
         }
     }
 
-    private static void WriteLegacySheet(XLWorkbook workbook, RequestCheckReport report,
+    private static int WriteSheetFromValues(XLWorkbook workbook, RequestCheckReport report,
         ExcelSheetSnapshot source, CancellationToken cancellationToken)
     {
         if (source.Rows.Count != report.Results.Count + 1)
@@ -175,11 +193,13 @@ public sealed class XlsxReportExporter
                 throw new InvalidOperationException($"Для строки {rowNumber} отсутствует результат проверки.");
 
             WriteText(sheet.Cell(rowNumber, resultColumn), CheckStatusText.Label(result.Status));
+            sheet.Cell(rowNumber, resultColumn).Style.Fill.BackgroundColor = XLColor.FromHtml("#" + StatusColor(result.Status));
             WriteText(sheet.Cell(rowNumber, conflictsColumn),
                 string.Join('\n', result.Conflicts.Select(conflict => conflict.RequestNumber)));
         }
 
         sheet.Range(header.SourceRowNumber, 1, source.Rows[^1].SourceRowNumber, columnCount).SetAutoFilter();
+        return conflictsColumn;
     }
 
     private static void WriteWorkbook(XLWorkbook workbook, RequestCheckReport report, CancellationToken cancellationToken)

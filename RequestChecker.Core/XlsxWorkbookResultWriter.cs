@@ -65,7 +65,7 @@ internal static class XlsxWorkbookResultWriter
         uint? donorColumnStyle = columns?.Elements<Column>()
             .FirstOrDefault(column => column.Min!.Value <= donorColumn && column.Max!.Value >= donorColumn)
             ?.Style?.Value;
-        var wrappedStyles = new Dictionary<uint, uint>();
+        var styles = new Dictionary<(uint, string?), uint>();
         bool removedFormula = false;
         foreach (ExcelRow sourceRow in source.Rows)
         {
@@ -90,14 +90,17 @@ internal static class XlsxWorkbookResultWriter
                 throw new InvalidOperationException($"Для строки {rowNumber} отсутствует результат проверки.");
 
             foreach (int column in resultColumns)
+            {
                 removedFormula |= SetText(row, cells, rowNumber, column, CheckStatusText.Label(result.Status), baseStyle);
+                cells[column].StyleIndex = ResultStyle(workbook, cells[column].StyleIndex?.Value ?? 0, styles, StatusColor(result.Status));
+            }
 
             string conflicts = string.Join('\n', result.Conflicts.Select(conflict => conflict.RequestNumber));
             foreach (int column in conflictColumns)
             {
                 removedFormula |= SetText(row, cells, rowNumber, column, conflicts, baseStyle);
                 if (conflicts.Length > 0)
-                    cells[column].StyleIndex = WrapStyle(workbook, cells[column].StyleIndex?.Value ?? 0, wrappedStyles);
+                    cells[column].StyleIndex = ResultStyle(workbook, cells[column].StyleIndex?.Value ?? 0, styles);
             }
         }
 
@@ -115,11 +118,14 @@ internal static class XlsxWorkbookResultWriter
                     column.ColumnId = column.ColumnId!.Value + (uint)(previous.Left - left);
             }
             sheetFilter.Reference = target.ToString();
+            HideConflictFilters(sheetFilter, left, conflictColumns);
             ExpandFilterName(workbook, source.Name, sheetIndex, target);
         }
         else
         {
             ExtendTable(table, originalTable!.Value, target, header, resultColumns, conflictColumns);
+            HideConflictFilters(table.AutoFilter!, left, conflictColumns);
+            table.Save();
             if (originalFilter is { } duplicate && duplicate.Overlaps(target))
             {
                 sheetFilter!.Remove();
@@ -133,7 +139,7 @@ internal static class XlsxWorkbookResultWriter
             worksheet.SheetDimension.Reference = new RangeRef(Math.Min(used.Left, left), Math.Min(used.Top, target.Top),
                 Math.Max(used.Right, lastCol), Math.Max(used.Bottom, lastRow)).ToString();
         }
-        if (wrappedStyles.Count > 0)
+        if (styles.Count > 0)
             workbook.WorkbookStylesPart?.Stylesheet.Save();
         if (removedFormula && workbook.CalculationChainPart is { } chain)
             workbook.DeletePart(chain);
@@ -164,7 +170,17 @@ internal static class XlsxWorkbookResultWriter
         table.Reference = after.ToString();
         table.AutoFilter ??= new AutoFilter();
         table.AutoFilter.Reference = (after with { Bottom = after.Bottom - totals }).ToString();
-        table.Save();
+    }
+
+    internal static void HideConflictFilters(AutoFilter filter, int left, IEnumerable<int> conflicts)
+    {
+        foreach (int column in conflicts)
+        {
+            uint id = (uint)(column - left);
+            foreach (var old in filter.Elements<FilterColumn>().Where(item => item.ColumnId?.Value == id).ToArray())
+                old.Remove();
+            filter.PrependChild(new FilterColumn { ColumnId = id, HiddenButton = true, ShowButton = false });
+        }
     }
 
     private static void ExpandFilterName(WorkbookPart workbook, string name, int sheetIndex, RangeRef range)
@@ -207,9 +223,9 @@ internal static class XlsxWorkbookResultWriter
         }
     }
 
-    private static uint WrapStyle(WorkbookPart workbook, uint baseIndex, Dictionary<uint, uint> cache)
+    private static uint ResultStyle(WorkbookPart workbook, uint baseIndex, Dictionary<(uint, string?), uint> cache, string? color = null)
     {
-        if (cache.TryGetValue(baseIndex, out uint index))
+        if (cache.TryGetValue((baseIndex, color), out uint index))
             return index;
         var part = workbook.WorkbookStylesPart ?? workbook.AddNewPart<WorkbookStylesPart>();
         if (part.Stylesheet is null)
@@ -226,17 +242,37 @@ internal static class XlsxWorkbookResultWriter
         part.Stylesheet.CellFormats ??= new CellFormats(new CellFormat()) { Count = 1 };
         var formats = part.Stylesheet.CellFormats;
         var original = (CellFormat)formats.ChildElements[(int)baseIndex];
-        if (original.Alignment?.WrapText?.Value == true && original.ApplyAlignment?.Value != false)
+        if (color is null && original.Alignment?.WrapText?.Value == true && original.ApplyAlignment?.Value != false)
             return baseIndex;
 
         var wrapped = (CellFormat)original.CloneNode(true);
-        wrapped.Alignment ??= new Alignment();
-        wrapped.Alignment.WrapText = true;
-        wrapped.ApplyAlignment = true;
+        if (color is null)
+        {
+            wrapped.Alignment ??= new Alignment();
+            wrapped.Alignment.WrapText = true;
+            wrapped.ApplyAlignment = true;
+        }
+        else
+        {
+            part.Stylesheet.Fills ??= new Fills();
+            var fills = part.Stylesheet.Fills;
+            string rgb = "FF" + color;
+            var existing = fills.Elements<Fill>().Select((fill, position) => (fill, position))
+                .FirstOrDefault(item => item.fill.PatternFill?.PatternType?.Value == PatternValues.Solid
+                    && item.fill.PatternFill.ForegroundColor?.Rgb?.Value == rgb);
+            wrapped.FillId = existing.fill is not null ? (uint)existing.position : (uint)fills.ChildElements.Count;
+            if (existing.fill is null)
+            {
+                fills.AppendChild(new Fill(new PatternFill(new ForegroundColor { Rgb = rgb },
+                    new BackgroundColor { Indexed = 64 }) { PatternType = PatternValues.Solid }));
+                fills.Count = (uint)fills.ChildElements.Count;
+            }
+            wrapped.ApplyFill = true;
+        }
         index = (uint)formats.ChildElements.Count;
         formats.AppendChild(wrapped);
         formats.Count = index + 1;
-        cache.Add(baseIndex, index);
+        cache.Add((baseIndex, color), index);
         return index;
     }
 

@@ -17,13 +17,14 @@ public sealed class MainViewModel : ObservableObject
     private string resultMessage = "Загрузите оба файла и выберите листы для проверки.";
     private string? saveMessage;
 
-    public MainViewModel(Func<string?> selectFile, Func<string?>? selectResultPath = null)
+    public MainViewModel(Func<string?> selectFile, Func<string?>? selectResultPath = null,
+        Func<string, bool, string?>? requestPassword = null)
     {
         this.selectResultPath = selectResultPath;
         var reader = new ExcelWorkbookReader();
         var parser = new RequestSheetParser(reader);
-        Requests = new ExcelFileViewModel<RequestToCheck>("Заявки для проверки", selectFile, reader, parser.ParseRequestsToCheck);
-        History = new ExcelFileViewModel<ExistingRequest>("Ранее созданные заявки", selectFile, reader, parser.ParseExistingRequests);
+        Requests = new ExcelFileViewModel<RequestToCheck>("Заявки для проверки", selectFile, reader, parser.ParseRequestsToCheck, requestPassword);
+        History = new ExcelFileViewModel<ExistingRequest>("Ранее созданные заявки", selectFile, reader, parser.ParseExistingRequests, requestPassword);
 
         CheckCommand = new RelayCommand(CheckRequests, () => activeCheck is null && Requests.IsLoaded && History.IsLoaded);
         DownloadCommand = new RelayCommand(SaveResult,
@@ -38,6 +39,7 @@ public sealed class MainViewModel : ObservableObject
     public ExcelFileViewModel<ExistingRequest> History { get; }
     public RelayCommand CheckCommand { get; }
     public RelayCommand DownloadCommand { get; }
+    public bool ExportsEncryptedWorkbook => reportSource?.IsEncrypted == true;
     public RelayCommand ClearCommand { get; }
 
     public RequestCheckReport? Report
@@ -132,7 +134,8 @@ public sealed class MainViewModel : ObservableObject
             }, operation.Token);
             if (!operation.IsCancellationRequested)
                 SaveMessage = $"Отчёт сохранён: {Path.GetFileName(path)}."
-                    + (source.IsLegacy ? " Для XLS перенесены значения и числовые форматы. Полный перенос оформления и формул доступен для XLSX." : "");
+                    + (source.IsEncrypted ? " Выгрузка без пароля содержит значения и числовые форматы проверенного листа."
+                        : source.IsLegacy ? " Для XLS перенесены значения и числовые форматы." : "");
         }
         catch (OperationCanceledException) when (operation.IsCancellationRequested)
         {

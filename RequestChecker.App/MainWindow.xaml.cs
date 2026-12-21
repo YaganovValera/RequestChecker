@@ -10,7 +10,36 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        DataContext = new MainViewModel(SelectExcelFile, SelectResultPath);
+        DataContext = new MainViewModel(SelectExcelFile, SelectResultPath, RequestPassword);
+    }
+
+    private string? RequestPassword(string fileName, bool incorrect)
+    {
+        var password = new PasswordBox { Margin = new Thickness(0, 10, 0, 12) };
+        var panel = new StackPanel { Margin = new Thickness(16) };
+        var dialog = new Window
+        {
+            Owner = this, Title = "Пароль книги Excel", Width = 390, SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = false, Content = panel
+        };
+        panel.Children.Add(new TextBlock
+        {
+            Text = incorrect ? $"Неверный пароль. Повторите ввод для «{fileName}»." : $"Введите пароль для «{fileName}».",
+            TextWrapping = TextWrapping.Wrap
+        });
+        System.Windows.Automation.AutomationProperties.SetName(password, "Пароль книги Excel");
+        panel.Children.Add(password);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var open = new Button { Content = "Открыть", IsDefault = true, MinWidth = 85, Margin = new Thickness(0, 0, 8, 0) };
+        open.Click += (_, _) => dialog.DialogResult = true;
+        buttons.Children.Add(open);
+        buttons.Children.Add(new Button { Content = "Отмена", IsCancel = true, MinWidth = 85 });
+        panel.Children.Add(buttons);
+        dialog.Loaded += (_, _) => password.Focus();
+        string? value = dialog.ShowDialog() == true ? password.Password : null;
+        password.Clear();
+        return value;
     }
 
     private string? SelectExcelFile()
@@ -27,6 +56,12 @@ public partial class MainWindow : Window
 
     private string? SelectResultPath()
     {
+        if (DataContext is MainViewModel { ExportsEncryptedWorkbook: true }
+            && MessageBox.Show(this,
+                "Результат будет сохранён без пароля. В выгрузку войдут значения и числовые форматы проверенного листа. Продолжить?",
+                "Экспорт защищённой книги", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+            return null;
+
         var dialog = new SaveFileDialog
         {
             Title = "Скачать результат",

@@ -2,6 +2,7 @@ using System.Security;
 using System.Security.Cryptography;
 using System.Text;
 using ExcelDataReader;
+using ExcelDataReader.Exceptions;
 
 namespace RequestChecker.Core;
 
@@ -15,26 +16,30 @@ public sealed class ExcelWorkbookReader
     public IReadOnlyList<ExcelSheet> Read(string path) =>
         ReadWorkbook(path, reader => ReadSheets(reader, sheet => new ExcelSheet(sheet.Name, CountRows(sheet))));
 
-    public IReadOnlyList<string> ReadSheetNames(string path, CancellationToken cancellationToken = default) =>
-        ReadWorkbook(path, reader => ReadSheets(reader, sheet => sheet.Name, cancellationToken), cancellationToken);
+    public IReadOnlyList<string> ReadSheetNames(string path, CancellationToken cancellationToken = default, string? password = null) =>
+        ReadWorkbook(path, reader => ReadSheets(reader, sheet => sheet.Name, cancellationToken), cancellationToken, password: password);
 
-    public IReadOnlyList<ExcelRow> ReadSheet(string path, string sheetName, CancellationToken cancellationToken = default)
-        => ReadSheet(path, sheetName, preserveNumberFormats: false, cancellationToken);
+    public IReadOnlyList<ExcelRow> ReadSheet(string path, string sheetName, CancellationToken cancellationToken = default, string? password = null)
+        => ReadSheet(path, sheetName, preserveNumberFormats: false, cancellationToken, password: password);
 
-    internal ExcelSheetSnapshot ReadSnapshot(string path, string sheetName, CancellationToken cancellationToken)
+    internal ExcelSheetSnapshot ReadSnapshot(string path, string sheetName, CancellationToken cancellationToken, string? password)
     {
         string fullPath = Path.GetFullPath(path);
         byte[] fingerprint = [];
+        bool isEncrypted = false;
         var rows = ReadSheet(fullPath, sheetName, preserveNumberFormats: true, cancellationToken, stream =>
         {
+            isEncrypted = string.Equals(Path.GetExtension(fullPath), ".xlsx", StringComparison.OrdinalIgnoreCase)
+                && stream.ReadByte() == 0xD0 && stream.ReadByte() == 0xCF;
+            stream.Position = 0;
             fingerprint = SHA256.HashData(stream);
             stream.Position = 0;
-        });
-        return new ExcelSheetSnapshot(sheetName, rows, fullPath, fingerprint);
+        }, password);
+        return new ExcelSheetSnapshot(sheetName, rows, fullPath, fingerprint, isEncrypted);
     }
 
     private IReadOnlyList<ExcelRow> ReadSheet(string path, string sheetName, bool preserveNumberFormats,
-        CancellationToken cancellationToken, Action<FileStream>? fingerprintSource = null)
+        CancellationToken cancellationToken, Action<FileStream>? fingerprintSource = null, string? password = null)
     {
         return ReadWorkbook(path, reader =>
         {
@@ -50,11 +55,11 @@ public sealed class ExcelWorkbookReader
             }
 
             throw new ExcelReadException($"Лист «{sheetName}» не найден. Загрузите файл заново.");
-        }, cancellationToken, fingerprintSource);
+        }, cancellationToken, fingerprintSource, password);
     }
 
     private static T ReadWorkbook<T>(string path, Func<IExcelDataReader, T> read,
-        CancellationToken cancellationToken = default, Action<FileStream>? fingerprintSource = null)
+        CancellationToken cancellationToken = default, Action<FileStream>? fingerprintSource = null, string? password = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(path))
@@ -69,12 +74,16 @@ public sealed class ExcelWorkbookReader
         {
             fingerprintSource?.Invoke(stream);
             cancellationToken.ThrowIfCancellationRequested();
-            var configuration = new ExcelReaderConfiguration { SinglePassMode = true };
+            var configuration = new ExcelReaderConfiguration { SinglePassMode = true, Password = password };
             using IExcelDataReader reader = extension == ".xls"
                 ? ExcelReaderFactory.CreateBinaryReader(stream, configuration)
                 : ExcelReaderFactory.CreateOpenXmlReader(stream, configuration);
 
             return read(reader);
+        }
+        catch (InvalidPasswordException)
+        {
+            throw new ExcelPasswordRequiredException(password is not null);
         }
         catch (Exception exception) when (exception is not (ExcelReadException or OperationCanceledException or OutOfMemoryException))
         {
