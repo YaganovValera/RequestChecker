@@ -20,6 +20,29 @@
             <Setter Property="Padding" Value="14,5" />
             <Setter Property="Cursor" Value="Hand" />
         </Style>
+        <DataTemplate x:Key="CheckDisplayRow">
+            <StackPanel Margin="4">
+                <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                <TextBlock Text="{Binding Details}" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Details}" Value="">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </StackPanel>
+        </DataTemplate>
+        <Style x:Key="CheckList" TargetType="ListBox">
+            <Setter Property="ItemTemplate" Value="{StaticResource CheckDisplayRow}" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+            <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
+            <Setter Property="MaxHeight" Value="285" />
+        </Style>
         <DataTemplate x:Key="FilePanel">
             <Border Style="{StaticResource Panel}">
                 <StackPanel>
@@ -86,6 +109,33 @@
                     <TextBlock Text="Результаты проверки" FontWeight="SemiBold" FontSize="17" />
                     <TextBlock Text="{Binding ResultMessage}" Foreground="{StaticResource MutedBrush}"
                                Margin="0,8,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                    <StackPanel Margin="0,10,0,0">
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Report}" Value="{x:Null}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <TextBlock Text="{Binding Report.Summary}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                        <ListBox ItemsSource="{Binding Report.Rows}" Style="{StaticResource CheckList}"
+                                 AutomationProperties.Name="Результаты по заявкам" />
+                        <Expander Header="{Binding Report.HistoryHeading}" Margin="0,10,0,0">
+                            <Expander.Style>
+                                <Style TargetType="Expander">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Report.HistoryErrors.Count}" Value="0">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Expander.Style>
+                            <ListBox ItemsSource="{Binding Report.HistoryErrors}" Style="{StaticResource CheckList}"
+                                     AutomationProperties.Name="Ошибки второго файла" />
+                        </Expander>
+                    </StackPanel>
                 </StackPanel>
             </Border>
         </DockPanel>

@@ -1,0 +1,176 @@
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using RequestChecker.Core;
+
+namespace RequestChecker.Tests;
+
+[TestClass]
+public sealed class RequestCheckServiceTests
+{
+    private const string Email = "person@example.test";
+    private const string Service = "Тестовая услуга";
+    private readonly RequestCheckService service = new();
+
+    [TestMethod]
+    [DataRow(2, 10, true, DisplayName = "История полностью покрывает проверяемый период")]
+    [DataRow(5, 7, true, DisplayName = "История целиком внутри проверяемого периода")]
+    [DataRow(2, 6, true, DisplayName = "Частичное пересечение слева")]
+    [DataRow(6, 10, true, DisplayName = "Частичное пересечение справа")]
+    [DataRow(4, 8, true, DisplayName = "Одинаковые начало и окончание")]
+    [DataRow(4, 7, true, DisplayName = "Одинаковое начало")]
+    [DataRow(6, 8, true, DisplayName = "Одинаковое окончание")]
+    [DataRow(1, 4, true, DisplayName = "Окончание истории равно началу заявки")]
+    [DataRow(8, 10, true, DisplayName = "Начало истории равно окончанию заявки")]
+    [DataRow(8, 8, true, DisplayName = "Нулевой период на границе")]
+    [DataRow(1, 3, false, DisplayName = "Период до начала")]
+    [DataRow(9, 10, false, DisplayName = "Период после окончания")]
+    public void Check_UsesInclusiveIntervalBoundaries(int start, int end, bool overlaps)
+    {
+        CheckResult result = service.Check([Request()], [Existing("001", start: start, end: end)]).Results.Single();
+
+        Assert.AreEqual(overlaps ? CheckStatus.ConflictFound : CheckStatus.NoConflict, result.Status);
+        if (overlaps)
+            Assert.AreEqual(new ConflictInfo("001", Service, At(start), At(end)), result.Conflicts.Single());
+        else
+            Assert.IsEmpty(result.Conflicts);
+    }
+
+    [TestMethod]
+    public void Check_MatchesTrimmedCaseInsensitiveKeysAndReturnsAllConflictsInSourceOrder()
+    {
+        var report = service.Check(
+            [Request(row: 8, email: "  PERSON@example.test ", name: " ТЕСТОВАЯ УСЛУГА "), Request(row: 3, email: "none@example.test")],
+            [
+                Existing("009", row: 25, name: " тестовая услуга ", status: "Создана"),
+                Existing("008", row: 30, email: "other@example.test"),
+                Existing("007", row: 31, name: "Тестовая  услуга"),
+                Existing("006", row: 28, status: "Закрыта"),
+                Existing("005", row: 33, status: "  оТКЛОНЕНА "),
+                Existing("004", row: 2, status: "Произвольный статус", start: 8, end: 9)
+            ]);
+
+        CollectionAssert.AreEqual(new[] { 8, 3 }, report.Results.Select(row => row.SourceRowNumber).ToArray());
+        Assert.AreEqual(CheckStatus.ConflictFound, report.Results[0].Status);
+        CollectionAssert.AreEqual(new[] { "009", "006", "004" },
+            report.Results[0].Conflicts.Select(conflict => conflict.RequestNumber).ToArray());
+        Assert.AreEqual(CheckStatus.UserNotFound, report.Results[1].Status);
+    }
+
+    [TestMethod]
+    public void Check_DistinguishesDifferentServiceDifferentUserAndRejectedOnlyHistory()
+    {
+        var report = service.Check(
+            [Request(row: 5), Request(row: 6, email: "absent@example.test"), Request(row: 7, email: "rejected@example.test")],
+            [
+                Existing("010", name: "Тестовая услуга 2"),
+                Existing("011", email: "another@example.test"),
+                Existing("012", email: "rejected@example.test", status: "Отклонена")
+            ]);
+
+        CollectionAssert.AreEqual(new[] { CheckStatus.NoConflict, CheckStatus.UserNotFound, CheckStatus.NoConflict },
+            report.Results.Select(result => result.Status).ToArray());
+    }
+
+    [TestMethod]
+    public void Check_ReportsUserNotFoundWhenHistoryHasNoRecords()
+    {
+        Assert.AreEqual(CheckStatus.UserNotFound, service.Check([Request()], []).Results.Single().Status);
+    }
+
+    [TestMethod]
+    public void Check_PreservesOwnValidationErrorsAndContinuesWithOtherRows()
+    {
+        string[] reasons = ["Не указан инициатор.", "Дата окончания раньше даты начала."];
+        var report = service.Check([Request(row: 3, errors: reasons), Request(row: 6)], [Existing("001")]);
+
+        Assert.AreEqual(CheckStatus.InvalidData, report.Results[0].Status);
+        CollectionAssert.AreEqual(reasons, report.Results[0].Errors.ToArray());
+        Assert.IsEmpty(report.Results[0].Conflicts);
+        Assert.AreEqual(3, report.Results[0].Request.SourceRowNumber);
+        Assert.AreEqual(CheckStatus.ConflictFound, report.Results[1].Status);
+    }
+
+    [TestMethod]
+    public void Check_ReportsHistoryErrorsWithoutSilentlyDroppingUncertainMatches()
+    {
+        var report = service.Check([Request(), Request(email: "other@example.test", row: 5)],
+            [
+                Existing("001234", row: 15, withMissingStart: true, errors: ["Отсутствует время начала."]),
+                Existing("", row: 17, email: "", errors: ["Не указан email."]),
+                Existing("001236", row: 20, status: "Отклонена", withMissingStart: true, errors: ["Не указано начало."]),
+                Existing("001237", row: 25, email: "other@example.test", name: "Другая услуга", errors: ["Не указан статус."])
+            ]);
+
+        Assert.AreEqual(CheckStatus.InvalidData, report.Results[0].Status);
+        CollectionAssert.Contains(report.Results[0].Errors.ToArray(), "Заявка № 001234, строка 15: Отсутствует время начала.");
+        Assert.AreEqual(CheckStatus.NoConflict, report.Results[1].Status);
+        CollectionAssert.AreEqual(new[] { 15, 17, 20, 25 }, report.HistoryErrors.Select(error => error.SourceRowNumber).ToArray());
+        Assert.AreEqual("Строка 17", report.HistoryErrors[1].Location);
+        CollectionAssert.Contains(report.HistoryErrors[1].Reasons.ToArray(), "Не указан email.");
+    }
+
+    [TestMethod]
+    public void Check_PreservesConfirmedConflictsAndWarningsFromInvalidHistory()
+    {
+        var report = service.Check([Request()],
+            [
+                Existing("008", row: 7),
+                Existing("009", row: 9, withMissingStart: true, errors: ["Некорректная дата начала."]),
+                Existing("006", row: 10, end: 8),
+                Existing("007", row: 12, name: "", errors: ["Услуга не заполнена."])
+            ]);
+        CheckResult result = report.Results.Single();
+
+        Assert.AreEqual(CheckStatus.ConflictFound, result.Status);
+        CollectionAssert.AreEqual(new[] { "008", "006" }, result.Conflicts.Select(item => item.RequestNumber).ToArray());
+        CollectionAssert.AreEqual(new[] { "009", "007" }, result.Warnings.Select(item => item.RequestNumber).ToArray());
+        Assert.IsEmpty(result.Errors);
+        Assert.HasCount(2, report.HistoryErrors);
+    }
+
+    [TestMethod]
+    public void Check_MissingServiceIsUncertainButKnownDisjointPeriodDoesNotBlock()
+    {
+        var unknown = Existing("060", name: "", errors: ["Услуга не заполнена."]);
+        var disjoint = Existing("", row: 33, start: 9, end: 10, errors: ["Номер заявки не заполнен."]);
+
+        Assert.AreEqual(CheckStatus.InvalidData, service.Check([Request()], [unknown]).Results.Single().Status);
+        CheckResult result = service.Check([Request()], [disjoint]).Results.Single();
+        Assert.AreEqual(CheckStatus.NoConflict, result.Status);
+        Assert.AreEqual(33, result.Warnings.Single().SourceRowNumber);
+    }
+
+    [TestMethod]
+    [DataRow("xls")]
+    [DataRow("xlsx")]
+    public void Check_ConsumesParserResultsAndFindsConflictsAtMidnight(string format)
+    {
+        var parser = new RequestSheetParser(new ExcelWorkbookReader());
+        string path = Path.Combine(AppContext.BaseDirectory, "Fixtures", $"date-times.{format}");
+        var report = service.Check(parser.ParseRequestsToCheck(path, "Проверка").Rows,
+            parser.ParseExistingRequests(path, "История").Rows);
+
+        Assert.HasCount(9, report.Results);
+        Assert.AreEqual(CheckStatus.InvalidData, report.Results[0].Status);
+        Assert.AreEqual(CheckStatus.ConflictFound, report.Results[2].Status);
+        Assert.AreEqual(new DateTime(2025, 6, 12), report.Results[2].Conflicts.Single().StartDate);
+        Assert.HasCount(6, report.HistoryErrors);
+    }
+
+    [TestMethod]
+    public void Check_HonorsCancellation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        Assert.ThrowsExactly<OperationCanceledException>(() =>
+            service.Check([Request()], [Existing("001")], cancellation.Token));
+    }
+
+    private static ValidatedRow<RequestToCheck> Request(int row = 2, string email = Email, string name = Service, string[]? errors = null)
+        => new(new RequestToCheck(name, At(4), At(8), "Орган", "Организация", "Инициатор", email, row), errors ?? [], null);
+
+    private static ValidatedRow<ExistingRequest> Existing(string number, int row = 2, string email = Email,
+        string name = Service, string status = "Создана", int start = 4, int end = 8, bool withMissingStart = false, string[]? errors = null)
+        => new(new ExistingRequest(number, name, withMissingStart ? null : At(start), At(end), status, email, row), errors ?? [], null);
+
+    private static DateTime At(int hour) => new(2025, 6, 12, hour, 0, 0);
+}

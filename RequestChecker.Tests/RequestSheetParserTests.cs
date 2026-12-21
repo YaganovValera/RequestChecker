@@ -17,8 +17,8 @@ public sealed class RequestSheetParserTests
 
         Assert.IsEmpty(result.StructureErrors);
         Assert.AreEqual(9, result.TotalCount);
-        Assert.AreEqual(3, result.ValidCount);
-        Assert.AreEqual(6, result.InvalidCount);
+        Assert.AreEqual(2, result.ValidCount);
+        Assert.AreEqual(7, result.InvalidCount);
         CollectionAssert.AreEqual(new[] { 5, 7, 8, 10, 11, 13, 14, 17, 18 },
             result.Rows.Select(row => row.Record.SourceRowNumber).ToArray());
         var entry = result.Rows[0].Record;
@@ -38,14 +38,16 @@ public sealed class RequestSheetParserTests
 
         Assert.IsEmpty(result.StructureErrors);
         Assert.AreEqual(4, result.TotalCount);
-        Assert.AreEqual(3, result.ValidCount);
-        Assert.AreEqual(1, result.InvalidCount);
+        Assert.AreEqual(2, result.ValidCount);
+        Assert.AreEqual(2, result.InvalidCount);
         CollectionAssert.AreEqual(new[] { 3, 6, 8, 9 }, result.Rows.Select(row => row.Record.SourceRowNumber).ToArray());
         Assert.AreEqual(new ExistingRequest("0007", "Услуга 1",
             new DateTime(2025, 3, 30, 2, 15, 20), new DateTime(2025, 3, 30, 3, 40, 50),
             "Создана", "first@example.test", 3), result.Rows[0].Record);
         Assert.AreEqual("2048", result.Rows[1].Record.RequestNumber);
         Assert.AreEqual("Закрыта", result.Rows[1].Record.Status);
+        Assert.AreEqual("Заявка № 2048, строка 6: отсутствует время начала предоставления доступа.",
+            result.Rows[1].Errors.Single());
         var errors = result.Rows[2].Errors;
         Assert.AreEqual(3, errors.Count);
         Assert.IsTrue(errors.Any(error => error.Contains("Номер Заявки")));
@@ -57,7 +59,7 @@ public sealed class RequestSheetParserTests
     [TestMethod]
     [DataRow("xls")]
     [DataRow("xlsx")]
-    public void ParseRequests_AcceptsNativeDatesAndAllThreeTextFormats(string format)
+    public void ParseRequests_RequiresTimeInTextAndAcceptsBothDateTimeFormats(string format)
     {
         var result = ParseRequests(format);
 
@@ -66,9 +68,58 @@ public sealed class RequestSheetParserTests
         Assert.AreEqual(new DateTime(2025, 3, 30, 3, 40, 50), result.Rows[0].Record.EndDate);
         Assert.AreEqual(new DateTime(2025, 3, 31, 9, 14, 15), result.Rows[1].Record.StartDate);
         Assert.AreEqual(new DateTime(2025, 3, 31, 10, 20, 0), result.Rows[1].Record.EndDate);
-        Assert.AreEqual(new DateTime(2025, 4, 1), result.Rows[2].Record.StartDate);
-        Assert.AreEqual(result.Rows[2].Record.StartDate, result.Rows[2].Record.EndDate);
+        Assert.IsNull(result.Rows[2].Record.StartDate);
+        Assert.IsNull(result.Rows[2].Record.EndDate);
+        CollectionAssert.AreEqual(new[]
+        {
+            "Строка 8: отсутствует время начала предоставления доступа.",
+            "Строка 8: отсутствует время окончания предоставления доступа."
+        }, result.Rows[2].Errors.ToArray());
+    }
+
+    [TestMethod]
+    [DataRow("xls")]
+    [DataRow("xlsx")]
+    public void ParseExisting_UsesNativeCellFormatAndDistinguishesMidnightFromMissingTime(string format)
+    {
+        string path = DateFixture(format);
+        var result = parser.ParseExistingRequests(path, "История");
+
+        Assert.IsEmpty(result.StructureErrors);
+        Assert.AreEqual(9, result.TotalCount);
+        Assert.AreEqual(3, result.ValidCount);
+        Assert.AreEqual("Заявка № 001234, строка 15: отсутствует время начала предоставления доступа.",
+            result.Rows[0].Errors.Single());
+        Assert.AreEqual("Заявка № 001235, строка 16: отсутствует время окончания предоставления доступа.",
+            result.Rows[1].Errors.Single());
+        foreach (int index in new[] { 2, 3, 7 })
+        {
+            Assert.IsEmpty(result.Rows[index].Errors);
+            Assert.AreEqual(new DateTime(2025, 6, 12, 0, 0, 0), result.Rows[index].Record.StartDate);
+            Assert.AreEqual(new DateTime(2025, 6, 13, 0, 0, 0), result.Rows[index].Record.EndDate);
+        }
+        CollectionAssert.Contains(result.Rows[4].Errors.ToArray(),
+            "Строка 19: отсутствует время окончания предоставления доступа.");
+        Assert.IsNull(result.Rows[5].Record.StartDate);
+        Assert.AreEqual("Заявка № 001239, строка 20: отсутствует время начала предоставления доступа.",
+            result.Rows[5].Errors.Single());
+        Assert.AreEqual("Заявка № 001240, строка 21: отсутствует время начала предоставления доступа.",
+            result.Rows[6].Errors.Single());
+        StringAssert.Contains(result.Rows[8].Errors.Single(), "дата окончания раньше даты начала");
+    }
+
+    [TestMethod]
+    [DataRow("xls")]
+    [DataRow("xlsx")]
+    public void ParseRequests_ReportsPhysicalRowForNativeDateWithoutTime(string format)
+    {
+        var result = parser.ParseRequestsToCheck(DateFixture(format), "Проверка");
+
+        Assert.AreEqual("Строка 15: отсутствует время начала предоставления доступа.", result.Rows[0].Errors.Single());
+        Assert.AreEqual("Строка 16: отсутствует время окончания предоставления доступа.", result.Rows[1].Errors.Single());
         Assert.IsEmpty(result.Rows[2].Errors);
+        Assert.AreEqual(new DateTime(2025, 6, 12), result.Rows[2].Record.StartDate);
+        StringAssert.Contains(result.Rows[8].Errors.Single(), "дата окончания раньше даты начала");
     }
 
     [TestMethod]
@@ -85,7 +136,8 @@ public sealed class RequestSheetParserTests
         Assert.IsNull(result.Rows[5].Record.StartDate);
         Assert.AreEqual("31.02.2025",
             result.Rows[5].InvalidRowValues!["Дата и время начала предоставления доступа"]);
-        StringAssert.Contains(result.Rows[6].Errors.Single(), "дата окончания раньше даты начала");
+        Assert.HasCount(2, result.Rows[6].Errors);
+        CollectionAssert.Contains(result.Rows[6].Errors.ToArray(), "Строка 14: отсутствует время окончания предоставления доступа.");
         Assert.IsEmpty(result.Rows[8].Errors);
     }
 
@@ -158,4 +210,7 @@ public sealed class RequestSheetParserTests
 
     private static string Fixture(string format) =>
         Path.Combine(AppContext.BaseDirectory, "Fixtures", $"validation.{format}");
+
+    private static string DateFixture(string format) =>
+        Path.Combine(AppContext.BaseDirectory, "Fixtures", $"date-times.{format}");
 }

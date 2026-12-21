@@ -92,6 +92,7 @@ public sealed class ExcelWorkbookReader
             cancellationToken.ThrowIfCancellationRequested();
             rowNumber++;
             List<object?> cells = [];
+            Dictionary<int, string>? dateFormats = null;
             for (int column = 0; column < reader.FieldCount; column++)
             {
                 object? value = reader.GetValue(column);
@@ -101,10 +102,13 @@ public sealed class ExcelWorkbookReader
                 while (cells.Count < column)
                     cells.Add(null);
                 cells.Add(value);
+
+                if (value is DateTime && reader.GetNumberFormatString(column) is string format)
+                    (dateFormats ??= []).Add(column, format);
             }
 
             if (cells.Count > 0)
-                rows.Add(new ExcelRow(rowNumber, cells.AsReadOnly()));
+                rows.Add(new ExcelRow(rowNumber, cells.AsReadOnly()) { DateFormats = dateFormats });
         }
 
         return rows.AsReadOnly();

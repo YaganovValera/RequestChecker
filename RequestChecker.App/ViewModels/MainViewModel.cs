@@ -6,6 +6,9 @@ namespace RequestChecker.App.ViewModels;
 public sealed class MainViewModel : ObservableObject
 {
     private const string InitialMessage = "Здесь будут показаны результаты проверки.";
+    private readonly RequestCheckService checkService = new();
+    private CancellationTokenSource? activeCheck;
+    private CheckReportViewModel? report;
     private string resultMessage = InitialMessage;
 
     public MainViewModel(Func<string?> selectFile)
@@ -15,9 +18,7 @@ public sealed class MainViewModel : ObservableObject
         Requests = new ExcelFileViewModel<RequestToCheck>("Заявки для проверки", selectFile, reader, parser.ParseRequestsToCheck);
         History = new ExcelFileViewModel<ExistingRequest>("Ранее созданные заявки", selectFile, reader, parser.ParseExistingRequests);
 
-        CheckCommand = new RelayCommand(
-            () => ResultMessage = "Проверка заявок пока не реализована.",
-            () => Requests.IsLoaded && History.IsLoaded);
+        CheckCommand = new RelayCommand(CheckRequests, () => activeCheck is null && Requests.IsLoaded && History.IsLoaded);
         ClearCommand = new RelayCommand(Clear, () => true);
 
         Requests.PropertyChanged += OnFileChanged;
@@ -29,6 +30,12 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand CheckCommand { get; }
     public RelayCommand ClearCommand { get; }
 
+    public CheckReportViewModel? Report
+    {
+        get => report;
+        private set => SetProperty(ref report, value);
+    }
+
     public string ResultMessage
     {
         get => resultMessage;
@@ -37,8 +44,48 @@ public sealed class MainViewModel : ObservableObject
 
     private void Clear()
     {
+        ResetCheck();
         Requests.Clear();
         History.Clear();
+    }
+
+    private async void CheckRequests()
+    {
+        if (Requests.ValidationResult is not { } requests || History.ValidationResult is not { } history)
+            return;
+
+        using var operation = new CancellationTokenSource();
+        activeCheck = operation;
+        CheckCommand.NotifyCanExecuteChanged();
+        Report = null;
+        ResultMessage = "Выполняется проверка заявок…";
+        try
+        {
+            CheckReportViewModel result = await Task.Run(() =>
+            {
+                RequestCheckReport checkedRequests = checkService.Check(requests.Rows, history.Rows, operation.Token);
+                return CheckReportViewModel.Create(checkedRequests, operation.Token);
+            }, operation.Token);
+            if (!operation.IsCancellationRequested)
+            {
+                Report = result;
+                ResultMessage = "Проверка завершена.";
+            }
+        }
+        catch (OperationCanceledException) when (operation.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            activeCheck = null;
+            CheckCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    private void ResetCheck()
+    {
+        activeCheck?.Cancel();
+        Report = null;
         ResultMessage = InitialMessage;
     }
 
@@ -46,9 +93,9 @@ public sealed class MainViewModel : ObservableObject
     {
         if (eventArgs.PropertyName == nameof(ExcelFileViewModel<RequestToCheck>.IsLoaded))
         {
-            CheckCommand.NotifyCanExecuteChanged();
             if (!Requests.IsLoaded || !History.IsLoaded)
-                ResultMessage = InitialMessage;
+                ResetCheck();
+            CheckCommand.NotifyCanExecuteChanged();
         }
     }
 }

@@ -20,7 +20,7 @@ public sealed class RequestSheetParser(ExcelWorkbookReader reader)
     private static readonly string[] ToCheckHeaders =
         [Service, StartDate, EndDate, ExecutiveAuthority, SubordinateOrganization, Initiator, UserEmail];
     private static readonly string[] ExistingHeaders = [RequestNumber, Service, StartDate, EndDate, Status, UserEmail];
-    private static readonly string[] DateFormats = ["dd.MM.yyyy HH:mm:ss", "dd.MM.yyyy HH:mm", "dd.MM.yyyy"];
+    private static readonly string[] DateFormats = ["dd.MM.yyyy HH:mm:ss", "dd.MM.yyyy HH:mm"];
 
     public SheetValidationResult<RequestToCheck> ParseRequestsToCheck(string path, string sheetName,
         CancellationToken cancellationToken = default)
@@ -63,13 +63,15 @@ public sealed class RequestSheetParser(ExcelWorkbookReader reader)
             foreach (string header in headers)
             {
                 if (row.Text(header).Length == 0)
-                    errors.Add($"Столбец «{header}»: обязательное поле не заполнено.");
+                    errors.Add(header is StartDate or EndDate
+                        ? $"{row.Location}: столбец «{header}» не заполнен."
+                        : $"Столбец «{header}»: обязательное поле не заполнено.");
             }
 
             DateTime? start = ParseDate(row, StartDate, errors);
             DateTime? end = ParseDate(row, EndDate, errors);
             if (start is DateTime startDate && end is DateTime endDate && endDate < startDate)
-                errors.Add($"Столбец «{EndDate}»: дата окончания раньше даты начала.");
+                errors.Add($"{row.Location}: столбец «{EndDate}», дата окончания раньше даты начала.");
 
             string email = row.Text(UserEmail);
             if (email.Length > 0 && !IsEmail(email))
@@ -129,7 +131,13 @@ public sealed class RequestSheetParser(ExcelWorkbookReader reader)
     private static DateTime? ParseDate(RequestRow row, string header, List<string> errors)
     {
         if (row.Value(header) is DateTime native)
-            return DateTime.SpecifyKind(native, DateTimeKind.Unspecified);
+        {
+            if (ExcelDateFormat.HasTime(row.DateFormat(header)))
+                return DateTime.SpecifyKind(native, DateTimeKind.Unspecified);
+
+            AddMissingTimeError(row, header, errors);
+            return null;
+        }
 
         string text = row.Text(header);
         if (text.Length == 0)
@@ -137,8 +145,18 @@ public sealed class RequestSheetParser(ExcelWorkbookReader reader)
         if (DateTime.TryParseExact(text, DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime date))
             return date;
 
-        errors.Add($"Столбец «{header}»: укажите дату в формате ДД.ММ.ГГГГ, ДД.ММ.ГГГГ ЧЧ:ММ или ДД.ММ.ГГГГ ЧЧ:ММ:СС.");
+        if (DateTime.TryParseExact(text, "dd.MM.yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+            AddMissingTimeError(row, header, errors);
+        else
+            errors.Add($"{row.Location}: столбец «{header}» должен содержать дату и время в формате ДД.ММ.ГГГГ ЧЧ:ММ или ДД.ММ.ГГГГ ЧЧ:ММ:СС.");
+
         return null;
+    }
+
+    private static void AddMissingTimeError(RequestRow row, string header, List<string> errors)
+    {
+        string boundary = header == StartDate ? "начала" : "окончания";
+        errors.Add($"{row.Location}: отсутствует время {boundary} предоставления доступа.");
     }
 
     private static bool IsEmail(string value) =>
@@ -185,8 +203,14 @@ public sealed class RequestSheetParser(ExcelWorkbookReader reader)
     {
         public int SourceRowNumber => row.SourceRowNumber;
 
+        public string Location => columns.ContainsKey(RequestNumber) && Text(RequestNumber) is { Length: > 0 } number
+            ? $"Заявка № {number}, строка {SourceRowNumber}"
+            : $"Строка {SourceRowNumber}";
+
         public object? Value(string header) =>
             columns[header] < row.Cells.Count ? row.Cells[columns[header]] : null;
+
+        public string? DateFormat(string header) => row.DateFormats?.GetValueOrDefault(columns[header]);
 
         public string Text(string header) => ToText(Value(header));
 
