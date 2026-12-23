@@ -77,6 +77,24 @@ public sealed class ExcelWorkbookReaderTests
         }
     }
 
+    [TestMethod]
+    public void ParseAndExport_WorkWhileAnotherProcessHasWorkbookOpenForWriting()
+    {
+        using var directory = new XlsxReportExporterTests.ExportDirectory();
+        string path = directory.File("input.xlsx");
+        File.Copy(FixturePath("date-times.xlsx"), path);
+        using var opened = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+        var parser = new RequestSheetParser(reader);
+        var requests = parser.ParseRequestsToCheck(path, "Проверка");
+        var history = parser.ParseExistingRequests(path, "История");
+        Assert.IsEmpty(requests.StructureErrors);
+        Assert.IsEmpty(history.StructureErrors);
+        var report = new RequestCheckService().Check(requests.Rows, history.Rows);
+        string output = directory.File("result.xlsx");
+        new XlsxReportExporter().SaveSimplified(report, requests.SourceSheet!, output);
+        CollectionAssert.Contains(reader.ReadSheetNames(output).ToArray(), "Проверка");
+    }
+
     private static string FixturePath(string filename) =>
         Path.Combine(AppContext.BaseDirectory, "Fixtures", filename);
 }

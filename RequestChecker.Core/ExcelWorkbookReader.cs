@@ -34,12 +34,18 @@ public sealed class ExcelWorkbookReader
             stream.Position = 0;
             fingerprint = SHA256.HashData(stream);
             stream.Position = 0;
-        }, password);
+        }, password, stream =>
+        {
+            stream.Position = 0;
+            if (!SHA256.HashData(stream).AsSpan().SequenceEqual(fingerprint))
+                throw new ExcelReadException("Файл изменился во время чтения. Загрузите его заново.");
+        });
         return new ExcelSheetSnapshot(sheetName, rows, fullPath, fingerprint, isEncrypted);
     }
 
     private IReadOnlyList<ExcelRow> ReadSheet(string path, string sheetName, bool preserveNumberFormats,
-        CancellationToken cancellationToken, Action<FileStream>? fingerprintSource = null, string? password = null)
+        CancellationToken cancellationToken, Action<FileStream>? fingerprintSource = null, string? password = null,
+        Action<FileStream>? verifySource = null)
     {
         return ReadWorkbook(path, reader =>
         {
@@ -55,11 +61,12 @@ public sealed class ExcelWorkbookReader
             }
 
             throw new ExcelReadException($"Лист «{sheetName}» не найден. Загрузите файл заново.");
-        }, cancellationToken, fingerprintSource, password);
+        }, cancellationToken, fingerprintSource, password, verifySource);
     }
 
     private static T ReadWorkbook<T>(string path, Func<IExcelDataReader, T> read,
-        CancellationToken cancellationToken = default, Action<FileStream>? fingerprintSource = null, string? password = null)
+        CancellationToken cancellationToken = default, Action<FileStream>? fingerprintSource = null, string? password = null,
+        Action<FileStream>? verifySource = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(path))
@@ -69,17 +76,21 @@ public sealed class ExcelWorkbookReader
         if (extension is not (".xls" or ".xlsx"))
             throw new ExcelReadException("Поддерживаются только файлы XLS и XLSX.");
 
-        using FileStream stream = OpenFile(path, fingerprintSource is null ? FileShare.ReadWrite : FileShare.Read);
+        using FileStream stream = OpenFile(path, FileShare.ReadWrite);
         try
         {
             fingerprintSource?.Invoke(stream);
             cancellationToken.ThrowIfCancellationRequested();
-            var configuration = new ExcelReaderConfiguration { SinglePassMode = true, Password = password };
-            using IExcelDataReader reader = extension == ".xls"
+            var configuration = new ExcelReaderConfiguration { SinglePassMode = true, Password = password, LeaveOpen = true };
+            T result;
+            using (IExcelDataReader reader = extension == ".xls"
                 ? ExcelReaderFactory.CreateBinaryReader(stream, configuration)
-                : ExcelReaderFactory.CreateOpenXmlReader(stream, configuration);
+                : ExcelReaderFactory.CreateOpenXmlReader(stream, configuration))
+                result = read(reader);
 
-            return read(reader);
+            cancellationToken.ThrowIfCancellationRequested();
+            verifySource?.Invoke(stream);
+            return result;
         }
         catch (InvalidPasswordException)
         {

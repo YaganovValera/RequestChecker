@@ -64,6 +64,9 @@ public sealed class XlsxReportExporter
             original.CopyTo(output);
             cancellationToken.ThrowIfCancellationRequested();
             output.Position = 0;
+            if (!SHA256.HashData(output).AsSpan().SequenceEqual(source.Fingerprint))
+                throw new IOException("Исходный файл изменился. Загрузите его заново и повторите проверку.");
+            output.Position = 0;
             XlsxWorkbookResultWriter.Write(output, report, source, cancellationToken);
         }, cancellationToken);
     }
@@ -73,7 +76,7 @@ public sealed class XlsxReportExporter
         FileStream original;
         try
         {
-            original = File.Open(source.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            original = File.Open(source.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {

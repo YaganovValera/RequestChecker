@@ -24,7 +24,7 @@ public sealed class MainViewModel : ObservableObject
         var reader = new ExcelWorkbookReader();
         var parser = new RequestSheetParser(reader);
         Requests = new ExcelFileViewModel<RequestToCheck>("Заявки для проверки", selectFile, reader, parser.ParseRequestsToCheck, requestPassword);
-        History = new ExcelFileViewModel<ExistingRequest>("Ранее созданные заявки", selectFile, reader, parser.ParseExistingRequests, requestPassword);
+        History = new ExcelFileViewModel<ExistingRequest>("Реестр заявок", selectFile, reader, parser.ParseExistingRequests, requestPassword);
 
         CheckCommand = new RelayCommand(CheckRequests, () => activeCheck is null && Requests.IsLoaded && History.IsLoaded);
         CheckRegistryCommand = new RelayCommand(() => CheckRequests(registry: true),
