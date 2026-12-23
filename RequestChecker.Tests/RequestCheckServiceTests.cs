@@ -165,6 +165,18 @@ public sealed class RequestCheckServiceTests
             service.Check([Request()], [Existing("001")], cancellation.Token));
     }
 
+    [TestMethod]
+    [DataRow("Отклонена")]
+    [DataRow("  оТмЕнЕнА  ")]
+    public void Check_ExcludesInactiveRequestsButRecognizesTheirUser(string status)
+    {
+        var excluded = Existing("000001", status: status);
+        Assert.AreEqual(CheckStatus.NoConflict, service.Check([Request()], [excluded]).Results.Single().Status);
+        var mixed = service.Check([Request()], [excluded, Existing("000002", row: 3)]).Results.Single();
+        Assert.AreEqual(CheckStatus.ConflictFound, mixed.Status);
+        Assert.AreEqual("000002", mixed.Conflicts.Single().RequestNumber);
+    }
+
     private static ValidatedRow<RequestToCheck> Request(int row = 2, string email = Email, string name = Service, string[]? errors = null)
         => new(new RequestToCheck(name, At(4), At(8), "Орган", "Организация", "Инициатор", email, row), errors ?? [], null);
 

@@ -28,7 +28,9 @@ public sealed class RequestCheckService
                 users.Add(email, services);
             }
 
-            if (string.Equals(request.Status.Trim(), "Отклонена", StringComparison.OrdinalIgnoreCase))
+            string status = request.Status.Trim();
+            if (string.Equals(status, "Отклонена", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(status, "Отменена", StringComparison.OrdinalIgnoreCase))
                 continue;
 
             string service = request.Service.Trim();
