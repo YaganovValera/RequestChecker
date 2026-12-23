@@ -36,6 +36,8 @@ public sealed class CheckResultDetails
             Field("Наименование подведомственной организации", request.SubordinateOrganization),
             Field("Инициатор", request.Initiator)
         ];
+        if (result.RequestNumber is string number)
+            Fields = [Field("Номер заявки", number), ..Fields.Take(4)];
         Warnings = Array.AsReadOnly(result.Warnings.Select(warning => new HistoryErrorDetails(warning)).ToArray());
 
         RequestField Field(string name, object? parsed)

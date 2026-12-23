@@ -28,7 +28,7 @@ public sealed class RequestSheetParser(ExcelWorkbookReader reader)
     {
         return Parse<RequestToCheck>(path, sheetName, ToCheckHeaders, (row, start, end) => new RequestToCheck(
             row.Text(Service), start, end, row.Text(ExecutiveAuthority), row.Text(SubordinateOrganization),
-            row.Text(Initiator), row.Text(UserEmail), row.SourceRowNumber), MarkDuplicates, preserveSource: true, cancellationToken, password);
+            row.Text(Initiator), row.Text(UserEmail), row.SourceRowNumber), MarkDuplicates, cancellationToken, password);
     }
 
     public SheetValidationResult<ExistingRequest> ParseExistingRequests(string path, string sheetName,
@@ -36,16 +36,19 @@ public sealed class RequestSheetParser(ExcelWorkbookReader reader)
     {
         return Parse<ExistingRequest>(path, sheetName, ExistingHeaders, (row, start, end) => new ExistingRequest(
             row.Text(RequestNumber), row.Text(Service), start, end, row.Text(Status),
-            row.Text(UserEmail), row.SourceRowNumber), null, preserveSource: false, cancellationToken, password);
+            row.Text(UserEmail), row.SourceRowNumber)
+        {
+            FormattedRequestNumber = row.ZeroPaddedNumber(RequestNumber)
+        }, null, cancellationToken, password);
     }
 
     private SheetValidationResult<T> Parse<T>(string path, string sheetName, string[] headers,
         Func<RequestRow, DateTime?, DateTime?, T> createRecord,
-        Action<List<ParsedRow<T>>, CancellationToken>? validateDuplicates, bool preserveSource,
+        Action<List<ParsedRow<T>>, CancellationToken>? validateDuplicates,
         CancellationToken cancellationToken, string? password)
     {
-        ExcelSheetSnapshot? snapshot = preserveSource ? reader.ReadSnapshot(path, sheetName, cancellationToken, password) : null;
-        IReadOnlyList<ExcelRow> source = snapshot?.Rows ?? reader.ReadSheet(path, sheetName, cancellationToken, password);
+        ExcelSheetSnapshot snapshot = reader.ReadSnapshot(path, sheetName, cancellationToken, password);
+        IReadOnlyList<ExcelRow> source = snapshot.Rows;
         if (source.Count == 0)
             return new(0, [], ["Лист пуст. Добавьте строку заголовков и строки с данными."]);
 
@@ -225,6 +228,12 @@ public sealed class RequestSheetParser(ExcelWorkbookReader reader)
             columns[header] < row.Cells.Count ? row.Cells[columns[header]] : null;
 
         public string? DateFormat(string header) => row.NumberFormats?.GetValueOrDefault(columns[header]);
+
+        public string? ZeroPaddedNumber(string header) =>
+            Value(header) is IFormattable number && Value(header) is (int or double)
+                && DateFormat(header) is { Length: > 1 } format && format.All(character => character == '0')
+                ? number.ToString(format, CultureInfo.InvariantCulture)
+                : null;
 
         public string Text(string header) => Value(header) is CellError ? "" : ToText(Value(header));
 

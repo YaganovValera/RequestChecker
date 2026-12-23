@@ -45,7 +45,7 @@ public sealed class CheckResultsViewTests
             var detailPanel = (Border)view.FindName("DetailsPanel");
             Assert.AreEqual(1, Grid.GetColumn(detailPanel));
 
-            grid.ScrollIntoView(rows[^1], grid.Columns[^1]);
+            grid.ScrollIntoView(rows[^1], grid.Columns.Last(column => column.Visibility == Visibility.Visible));
             grid.SelectedItem = rows[^1];
             Arrange(window);
             Assert.IsNotNull(grid.ItemContainerGenerator.ContainerFromIndex(rowCount - 1));
@@ -132,6 +132,17 @@ public sealed class CheckResultsViewTests
             Assert.AreEqual("RequestNumber", history.Columns[0].SortMemberPath);
             VerifyCopy(Find<TextBox>(history).Single(text => text.Text == "000049"), 0, 6, "000049");
             VerifyCopy(Find<TextBox>(history).Single(text => text.Text == "Причина ошибки истории."), 0, 7, "Причина");
+
+            var registry = report with { Results = [result with { RequestNumber = "000010" }], Registry = new(1, 1) };
+            Find<TabControl>(view).Single().SelectedIndex = 0;
+            view.DataContext = new CheckReportViewModel(registry);
+            Arrange(window);
+            var registryGrid = Find<DataGrid>(view).Single();
+            CollectionAssert.AreEqual(new[] { "Номер заявки", "Email пользователя", "Услуга",
+                "Начало доступа", "Окончание доступа", "Конфликты" }, registryGrid.Columns
+                    .Where(column => column.Visibility == Visibility.Visible).OrderBy(column => column.DisplayIndex)
+                    .Select(column => (string)column.Header).ToArray());
+            VerifyCopy(Find<TextBox>(registryGrid).Single(text => text.Text == "000010"), 0, 6, "000010");
         }
         finally
         {

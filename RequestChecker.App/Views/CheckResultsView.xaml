@@ -311,11 +311,11 @@
                             <Grid Margin="9,7">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="178" />
+                                    <ColumnDefinition x:Name="StatusPickerColumn" Width="178" />
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" MaxWidth="340" />
                                 </Grid.ColumnDefinitions>
-                                <Label Content="Статус" Target="{Binding ElementName=StatusPicker}" VerticalAlignment="Center" Padding="0,0,6,0" />
+                                <Label x:Name="StatusPickerLabel" Content="Статус" Target="{Binding ElementName=StatusPicker}" VerticalAlignment="Center" Padding="0,0,6,0" />
                                 <ComboBox x:Name="StatusPicker" Grid.Column="1" ItemsSource="{Binding StatusOptions}"
                                           SelectedItem="{Binding StatusFilter}" DisplayMemberPath="Label"
                                           MinHeight="27" VerticalContentAlignment="Center" />
@@ -327,7 +327,7 @@
                             <DataGrid Grid.Row="1" Style="{StaticResource GridStyle}" ItemsSource="{Binding ResultsView}"
                                       SelectedItem="{Binding SelectedResult}" AutomationProperties.Name="Результаты проверки">
                                 <DataGrid.Columns>
-                                    <DataGridTextColumn Header="Строка Excel" Binding="{Binding SourceRowNumber}" Width="93" MinWidth="93" ElementStyle="{StaticResource GridText}" />
+                                    <DataGridTextColumn x:Name="SourceRowColumn" Header="Строка Excel" Binding="{Binding SourceRowNumber}" Width="93" MinWidth="93" ElementStyle="{StaticResource GridText}" />
                                     <DataGridTemplateColumn Header="Email пользователя" SortMemberPath="Request.UserEmail"
                                                             ClipboardContentBinding="{Binding Request.UserEmail}" Width="1.15*" MinWidth="165">
                                         <DataGridTemplateColumn.CellTemplate>
@@ -339,7 +339,7 @@
                                     <DataGridTextColumn Header="Услуга" Binding="{Binding Request.Service}" Width="*" MinWidth="130" ElementStyle="{StaticResource GridText}" />
                                     <DataGridTextColumn Header="Начало доступа" Binding="{Binding Request.StartDate, StringFormat={}{0:dd.MM.yyyy HH:mm:ss}, TargetNullValue=—}" Width="145" MinWidth="145" ElementStyle="{StaticResource GridText}" />
                                     <DataGridTextColumn Header="Окончание доступа" Binding="{Binding Request.EndDate, StringFormat={}{0:dd.MM.yyyy HH:mm:ss}, TargetNullValue=—}" Width="145" MinWidth="145" ElementStyle="{StaticResource GridText}" />
-                                    <DataGridTemplateColumn Header="Результат" SortMemberPath="Status" Width="171" MinWidth="171">
+                                    <DataGridTemplateColumn x:Name="ResultStatusColumn" Header="Результат" SortMemberPath="Status" Width="171" MinWidth="171">
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
                                                 <ContentControl Content="{Binding Status}" ContentTemplate="{StaticResource StatusChip}" Margin="7,0" />
@@ -347,6 +347,15 @@
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
                                     <DataGridTextColumn Header="Конфликты" Binding="{Binding Conflicts.Count}" Width="86" MinWidth="86" ElementStyle="{StaticResource GridText}" />
+                                    <DataGridTemplateColumn x:Name="RequestNumberColumn" DisplayIndex="0" Visibility="Collapsed"
+                                                            Header="Номер заявки" SortMemberPath="RequestNumber"
+                                                            ClipboardContentBinding="{Binding RequestNumber}" Width="110">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBox Style="{StaticResource SelectableGridText}" Text="{Binding RequestNumber, Mode=OneWay}" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
                                 </DataGrid.Columns>
                             </DataGrid>
                             <TextBlock Grid.Row="1" Text="Нет записей по установленным фильтрам."

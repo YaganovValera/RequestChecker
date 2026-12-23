@@ -103,8 +103,20 @@
                         HorizontalAlignment="Right" VerticalAlignment="Center" Margin="10,0,0,0">
                 <Button Content="Очистить" Command="{Binding ClearCommand}" MinWidth="88" Margin="0,0,8,0" />
                 <Button Content="Скачать результат" Command="{Binding DownloadCommand}" Margin="0,0,8,0" />
+                <Button Content="Проверить реестр" Command="{Binding CheckRegistryCommand}" Margin="0,0,8,0" />
                 <Button Content="Запустить проверку" Command="{Binding CheckCommand}" MinWidth="160"
                         Style="{StaticResource PrimaryButton}" />
+                <Button Content="Отменить" Command="{Binding CancelCheckCommand}" Margin="8,0,0,0">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                            <Style.Triggers>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
             </StackPanel>
             <StackPanel>
                 <TextBlock Text="Проверка заявок" FontSize="26" FontWeight="SemiBold" />

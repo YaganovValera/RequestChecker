@@ -39,12 +39,16 @@ public sealed class XlsxReportExporter
             throw new IOException("Выберите отдельный путь для выгрузки. Исходная книга останется без изменений.");
 
         using FileStream original = OpenVerifiedSource(source, cancellationToken);
-        if (source.IsLegacy || source.IsEncrypted)
+        if (source.IsLegacy || source.IsEncrypted || report.Registry is not null)
         {
             SaveAtomically(path, output =>
             {
                 using var workbook = new XLWorkbook();
-                int column = WriteSheetFromValues(workbook, report, source, cancellationToken);
+                using var styledSource = report.Registry is not null && !source.IsLegacy && !source.IsEncrypted
+                    ? new XLWorkbook(original)
+                    : null;
+                int column = WriteSheetFromValues(workbook, report, source, cancellationToken,
+                    styledSource?.Worksheet(source.Name));
                 workbook.SaveAs(output);
                 output.Position = 0;
                 using var document = DocumentFormat.OpenXml.Packaging.SpreadsheetDocument.Open(output, true);
@@ -130,9 +134,10 @@ public sealed class XlsxReportExporter
     }
 
     private static int WriteSheetFromValues(XLWorkbook workbook, RequestCheckReport report,
-        ExcelSheetSnapshot source, CancellationToken cancellationToken)
+        ExcelSheetSnapshot source, CancellationToken cancellationToken, IXLWorksheet? original = null)
     {
-        if (source.Rows.Count != report.Results.Count + 1)
+        bool registry = report.Registry is not null;
+        if (!registry && source.Rows.Count != report.Results.Count + 1)
             throw new InvalidOperationException("Строки отчёта не соответствуют исходному листу.");
 
         ExcelRow header = source.Rows[0];
@@ -166,12 +171,25 @@ public sealed class XlsxReportExporter
         IXLWorksheet sheet = workbook.AddWorksheet(source.Name);
         sheet.Columns(1, columnCount).Width = 24;
         sheet.Column(conflictsColumn).Style.Alignment.WrapText = true;
+        int outputRow = 0;
+        if (original is not null)
+        {
+            for (int index = 0; index < columns.Length; index++)
+                if (columns[index] > 0)
+                    sheet.Column(columns[index]).Width = original.Column(index + 1).Width;
+        }
         foreach (ExcelRow row in source.Rows)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            int rowNumber = row.SourceRowNumber;
+            bool isHeader = ReferenceEquals(row, header);
+            if (registry && !isHeader && !remaining.ContainsKey(row.SourceRowNumber))
+                continue;
+
+            int rowNumber = registry ? ++outputRow : row.SourceRowNumber;
             if (rowNumber > MaxRows)
                 throw new InvalidOperationException($"Номер строки {rowNumber} превышает предел XLSX.");
+            if (original is not null)
+                sheet.Row(rowNumber).Height = original.Row(row.SourceRowNumber).Height;
 
             for (int index = 0; index < row.Cells.Count; index++)
             {
@@ -179,17 +197,20 @@ public sealed class XlsxReportExporter
                 if (column == 0 || column == resultColumn || column == conflictsColumn || row.Cells[index] is not { } value)
                     continue;
 
-                WriteValue(sheet.Cell(rowNumber, column), value, row.NumberFormats?.GetValueOrDefault(index));
+                var cell = sheet.Cell(rowNumber, column);
+                if (original is not null)
+                    cell.Style = original.Cell(row.SourceRowNumber, index + 1).Style;
+                WriteValue(cell, value, row.NumberFormats?.GetValueOrDefault(index));
             }
 
-            if (ReferenceEquals(row, header))
+            if (isHeader)
             {
                 WriteText(sheet.Cell(rowNumber, resultColumn), ResultHeader);
                 WriteText(sheet.Cell(rowNumber, conflictsColumn), ConflictsHeader);
                 continue;
             }
 
-            if (!remaining.Remove(rowNumber, out CheckResult? result))
+            if (!remaining.Remove(row.SourceRowNumber, out CheckResult? result))
                 throw new InvalidOperationException($"Для строки {rowNumber} отсутствует результат проверки.");
 
             WriteText(sheet.Cell(rowNumber, resultColumn), CheckStatusText.Label(result.Status));
@@ -198,7 +219,10 @@ public sealed class XlsxReportExporter
                 string.Join('\n', result.Conflicts.Select(conflict => conflict.RequestNumber)));
         }
 
-        sheet.Range(header.SourceRowNumber, 1, source.Rows[^1].SourceRowNumber, columnCount).SetAutoFilter();
+        if (remaining.Count > 0)
+            throw new InvalidOperationException("В исходном листе отсутствуют строки из отчёта.");
+        sheet.Range(registry ? 1 : header.SourceRowNumber, 1,
+            registry ? outputRow : source.Rows[^1].SourceRowNumber, columnCount).SetAutoFilter();
         return conflictsColumn;
     }
 

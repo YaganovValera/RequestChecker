@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using RequestChecker.App.ViewModels;
 
 namespace RequestChecker.App.Views;
 
@@ -8,6 +9,15 @@ public partial class CheckResultsView : UserControl
     public CheckResultsView()
     {
         InitializeComponent();
+        DataContextChanged += (_, args) =>
+        {
+            bool registry = args.NewValue is CheckReportViewModel { IsRegistry: true };
+            RequestNumberColumn.Visibility = registry ? Visibility.Visible : Visibility.Collapsed;
+            SourceRowColumn.Visibility = ResultStatusColumn.Visibility = registry ? Visibility.Collapsed : Visibility.Visible;
+            RequestNumberColumn.DisplayIndex = registry ? 0 : 7;
+            StatusPicker.Visibility = StatusPickerLabel.Visibility = registry ? Visibility.Collapsed : Visibility.Visible;
+            StatusPickerColumn.Width = new GridLength(registry ? 0 : 178);
+        };
     }
 
     private void OnResultsSizeChanged(object sender, SizeChangedEventArgs args)

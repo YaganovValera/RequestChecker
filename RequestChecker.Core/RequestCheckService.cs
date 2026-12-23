@@ -2,6 +2,95 @@ namespace RequestChecker.Core;
 
 public sealed class RequestCheckService
 {
+    private static readonly StringComparer MatchComparer = StringComparer.OrdinalIgnoreCase;
+
+    public RequestCheckReport CheckRegistry(IReadOnlyList<ValidatedRow<ExistingRequest>> rows,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var users = new Dictionary<string, Dictionary<string, List<ExistingRequest>>>(MatchComparer);
+        List<ExistingRequestError> errors = [];
+        int checkedCount = 0;
+        foreach (var row in rows)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ExistingRequest request = row.Record;
+            if (row.Errors.Count > 0)
+            {
+                errors.Add(new(request.RegistryNumber, request.SourceRowNumber, row.Errors));
+                continue;
+            }
+            if (IsRejected(request))
+                continue;
+            if (request.StartDate is not DateTime start || request.EndDate is not DateTime end || end < start)
+            {
+                errors.Add(new(request.RegistryNumber, request.SourceRowNumber, ["Некорректный период доступа."]));
+                continue;
+            }
+
+            var services = GetServices(users, request.UserEmail);
+            string key = request.Service.Trim();
+            if (!services.TryGetValue(key, out var group))
+                services.Add(key, group = []);
+            group.Add(request);
+            checkedCount++;
+        }
+
+        var conflicts = new Dictionary<int, List<ExistingRequest>>();
+        foreach (var group in users.Values.SelectMany(services => services.Values))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var active = new Dictionary<int, ExistingRequest>();
+            var ends = new PriorityQueue<int, DateTime>();
+            foreach (var request in group.OrderBy(item => item.StartDate))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                while (ends.TryPeek(out int expired, out DateTime end) && EndsBefore(end, request.StartDate))
+                {
+                    ends.Dequeue();
+                    active.Remove(expired);
+                }
+
+                foreach (var other in active.Values)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    // The sweep removes expired intervals before enumerating matches.
+                    AddConflict(request, other);
+                    AddConflict(other, request);
+                }
+                active.Add(request.SourceRowNumber, request);
+                ends.Enqueue(request.SourceRowNumber, request.EndDate!.Value);
+            }
+        }
+
+        List<CheckResult> results = [];
+        var affected = new HashSet<string>(MatchComparer);
+        foreach (var row in rows)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ExistingRequest request = row.Record;
+            if (!conflicts.TryGetValue(request.SourceRowNumber, out var matches))
+                continue;
+            affected.Add(request.UserEmail.Trim());
+            var display = new RequestToCheck(request.Service, request.StartDate, request.EndDate, "", "", "",
+                request.UserEmail, request.SourceRowNumber);
+            results.Add(new CheckResult(display, CheckStatus.ConflictFound, [],
+                matches.OrderBy(match => match.SourceRowNumber)
+                    .Select(match => CreateConflict(match, match.StartDate!.Value, match.EndDate!.Value, match.RegistryNumber)).ToArray(), [])
+            {
+                RequestNumber = request.RegistryNumber
+            });
+        }
+        return new(results.AsReadOnly(), errors.AsReadOnly()) { Registry = new(checkedCount, affected.Count) };
+
+        void AddConflict(ExistingRequest request, ExistingRequest other)
+        {
+            if (!conflicts.TryGetValue(request.SourceRowNumber, out var matches))
+                conflicts.Add(request.SourceRowNumber, matches = []);
+            matches.Add(other);
+        }
+    }
+
     public RequestCheckReport Check(IReadOnlyList<ValidatedRow<RequestToCheck>> requests,
         IReadOnlyList<ValidatedRow<ExistingRequest>> history, CancellationToken cancellationToken = default)
     {
@@ -22,15 +111,8 @@ public sealed class RequestCheckService
             string email = request.UserEmail.Trim();
             if (email.Length == 0)
                 continue;
-            if (!users.TryGetValue(email, out var services))
-            {
-                services = new(StringComparer.OrdinalIgnoreCase);
-                users.Add(email, services);
-            }
-
-            string status = request.Status.Trim();
-            if (string.Equals(status, "Отклонена", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(status, "Отменена", StringComparison.OrdinalIgnoreCase))
+            var services = GetServices(users, email);
+            if (IsRejected(request))
                 continue;
 
             string service = request.Service.Trim();
@@ -75,11 +157,11 @@ public sealed class RequestCheckService
             ExistingRequest existing = match.Request;
             if (existing.StartDate is DateTime start && existing.EndDate is DateTime end && start <= end)
             {
-                bool overlaps = request.StartDate <= end && start <= request.EndDate;
+                bool overlaps = Overlaps(request.StartDate, request.EndDate, start, end);
                 if (match.Error is null)
                 {
                     if (overlaps)
-                        conflicts.Add(new ConflictInfo(existing.RequestNumber, existing.Service, start, end));
+                        conflicts.Add(CreateConflict(existing, start, end));
                     continue;
                 }
 
@@ -105,6 +187,24 @@ public sealed class RequestCheckService
         if (errors.Count > 0)
             return new CheckResult(request, CheckStatus.InvalidData, errors.AsReadOnly(), [], []);
         return new CheckResult(request, CheckStatus.NoConflict, [], [], warnings.AsReadOnly());
+    }
+
+    private static bool IsRejected(ExistingRequest request) => MatchComparer.Equals(request.Status.Trim(), "Отклонена");
+
+    private static bool Overlaps(DateTime? start, DateTime? end, DateTime otherStart, DateTime otherEnd) =>
+        start.HasValue && end.HasValue && !EndsBefore(otherEnd, start) && !EndsBefore(end, otherStart);
+
+    private static bool EndsBefore(DateTime? end, DateTime? start) => end < start;
+
+    private static ConflictInfo CreateConflict(ExistingRequest request, DateTime start, DateTime end, string? displayNumber = null) =>
+        new(displayNumber ?? request.RequestNumber, request.Service, start, end);
+
+    private static Dictionary<string, List<T>> GetServices<T>(Dictionary<string, Dictionary<string, List<T>>> users, string email)
+    {
+        string key = email.Trim();
+        if (!users.TryGetValue(key, out var services))
+            users.Add(key, services = new(MatchComparer));
+        return services;
     }
 
     private static IEnumerable<IndexedRequest> RelevantRequests(Dictionary<string, List<IndexedRequest>> services, string service)

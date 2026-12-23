@@ -12,6 +12,80 @@ namespace RequestChecker.Tests;
 public sealed class CheckReportViewModelTests
 {
     [STATestMethod]
+    public void RegistryRunsWithoutFirstFileExportsOnlyConflictsAndSwitchesModes()
+    {
+        var old = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        using var directory = new XlsxReportExporterTests.ExportDirectory();
+        try
+        {
+            string input = directory.File("registry.xlsx");
+            string output = directory.File("report.xlsx");
+            using (var workbook = new XLWorkbook())
+            {
+                var sheet = workbook.AddWorksheet("Реестр");
+                string[] headings = ["Номер заявки", "Услуга", "Дата и время начала предоставления доступа",
+                    "Дата и время окончания предоставления доступа", "Статус", "Электронная почта пользователя"];
+                for (int i = 0; i < headings.Length; i++)
+                    sheet.Cell(1, i + 1).Value = headings[i];
+                for (int row = 2; row <= 5; row++)
+                {
+                    sheet.Cell(row, 1).Value = row.ToString("D6");
+                    sheet.Cell(row, 2).Value = "Услуга";
+                    sheet.Cell(row, 3).Value = row == 5 ? "12.06.2026" : "12.06.2026 10:00";
+                    sheet.Cell(row, 4).Value = "12.06.2026 12:00";
+                    sheet.Cell(row, 5).Value = row == 4 ? "Отклонена" : row == 3 ? "Отменена" : "Создана";
+                    sheet.Cell(row, 6).Value = "test@example.test";
+                }
+                sheet.Cell("A2").Style.Font.Bold = true;
+                sheet.Cell("A3").Value = 3;
+                sheet.Cell("A3").Style.NumberFormat.Format = "000000";
+                workbook.SaveAs(input);
+            }
+            byte[] baseline = File.ReadAllBytes(input);
+            var files = new Queue<string>([input, Path.Combine(AppContext.BaseDirectory, "Fixtures", "date-times.xlsx")]);
+            var main = new MainViewModel(files.Dequeue, () => output);
+            main.History.SelectFileCommand.Execute(null);
+            WaitUntil(() => main.CheckRegistryCommand.CanExecute(null));
+            Assert.IsFalse(main.CheckCommand.CanExecute(null));
+            main.CheckRegistryCommand.Execute(null);
+            WaitUntil(() => main.DownloadCommand.CanExecute(null));
+            Assert.IsTrue(main.Results!.IsRegistry);
+            Assert.AreEqual(new RegistrySummary(2, 1), main.Report!.Registry);
+            Assert.AreEqual("000005", main.Report.HistoryErrors.Single().RequestNumber);
+            main.Results.SearchText = "скрыть все строки";
+            main.DownloadCommand.Execute(null);
+            WaitUntil(() => main.DownloadCommand.CanExecute(null));
+            using (var workbook = new XLWorkbook(output))
+            {
+                var sheet = workbook.Worksheets.Single();
+                Assert.AreEqual(3, sheet.LastRowUsed()!.RowNumber());
+                Assert.AreEqual("000002", sheet.Cell("A2").GetString());
+                Assert.IsTrue(sheet.Cell("A2").Style.Font.Bold);
+                Assert.AreEqual("000003", sheet.Cell("H2").GetString());
+                Assert.AreEqual("000002", sheet.Cell("H3").GetString());
+                Assert.AreEqual("A1:H3", sheet.AutoFilter.Range!.RangeAddress.ToStringRelative());
+            }
+            CollectionAssert.AreEqual(baseline, File.ReadAllBytes(input));
+            main.Requests.SelectFileCommand.Execute(null);
+            WaitUntil(() => main.CheckCommand.CanExecute(null));
+            Assert.IsNull(main.Report);
+            main.CheckCommand.Execute(null);
+            WaitUntil(() => main.DownloadCommand.CanExecute(null));
+            Assert.IsFalse(main.Results!.IsRegistry);
+            main.CheckRegistryCommand.Execute(null);
+            WaitUntil(() => main.Results?.IsRegistry == true);
+            main.ClearCommand.Execute(null);
+            Assert.IsNull(main.Report);
+            Assert.IsFalse(main.CheckRegistryCommand.CanExecute(null));
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(old);
+        }
+    }
+
+    [STATestMethod]
     public void FiltersIntersectAndKeepOriginalReportAndSummary()
     {
         CheckResult[] original =

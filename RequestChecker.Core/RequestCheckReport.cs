@@ -16,4 +16,9 @@ public sealed record ExistingRequestError(string RequestNumber, int SourceRowNum
 
 public sealed record RequestCheckReport(
     IReadOnlyList<CheckResult> Results,
-    IReadOnlyList<ExistingRequestError> HistoryErrors);
+    IReadOnlyList<ExistingRequestError> HistoryErrors)
+{
+    public RegistrySummary? Registry { get; init; }
+}
+
+public sealed record RegistrySummary(int CheckedRequests, int UsersWithConflicts);

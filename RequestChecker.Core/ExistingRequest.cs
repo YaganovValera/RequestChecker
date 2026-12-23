@@ -7,4 +7,8 @@ public sealed record ExistingRequest(
     DateTime? EndDate,
     string Status,
     string UserEmail,
-    int SourceRowNumber);
+    int SourceRowNumber)
+{
+    internal string? FormattedRequestNumber { get; init; }
+    internal string RegistryNumber => FormattedRequestNumber ?? RequestNumber;
+}

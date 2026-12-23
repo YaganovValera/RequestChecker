@@ -167,14 +167,63 @@ public sealed class RequestCheckServiceTests
 
     [TestMethod]
     [DataRow("Отклонена")]
-    [DataRow("  оТмЕнЕнА  ")]
-    public void Check_ExcludesInactiveRequestsButRecognizesTheirUser(string status)
+    [DataRow("  оТкЛоНеНа  ")]
+    public void Check_ExcludesRejectedRequestsButRecognizesTheirUser(string status)
     {
         var excluded = Existing("000001", status: status);
         Assert.AreEqual(CheckStatus.NoConflict, service.Check([Request()], [excluded]).Results.Single().Status);
         var mixed = service.Check([Request()], [excluded, Existing("000002", row: 3)]).Results.Single();
         Assert.AreEqual(CheckStatus.ConflictFound, mixed.Status);
         Assert.AreEqual("000002", mixed.Conflicts.Single().RequestNumber);
+    }
+
+    [TestMethod]
+    public void Check_CancelledRequestParticipates()
+    {
+        var result = service.Check([Request()], [Existing("000001", status: "  оТмЕнЕнА  ")]).Results.Single();
+        Assert.AreEqual(CheckStatus.ConflictFound, result.Status);
+        Assert.AreEqual("000001", result.Conflicts.Single().RequestNumber);
+    }
+
+    [TestMethod]
+    public void CheckRegistry_ReturnsBothSidesInSourceOrderAndExcludesInvalidOrRejectedRows()
+    {
+        var report = service.CheckRegistry([
+            Existing("000001", row: 2, start: 4, end: 8),
+            Existing("000002", row: 3, start: 8, end: 9, status: " Отменена ", email: " " + Email.ToUpperInvariant(), name: Service.ToUpperInvariant()),
+            Existing("000003", row: 4, start: 5, end: 6),
+            Existing("000004", row: 5, start: 10, end: 11),
+            Existing("000005", row: 6, status: " Отклонена "),
+            Existing("000006", row: 7, name: "Другая услуга"),
+            Existing("000007", row: 8, email: "other@example.test"),
+            Existing("000008", row: 9, withMissingStart: true, errors: ["Отсутствует время начала."]),
+            Existing("000009", row: 10, start: 8, end: 4, errors: ["Некорректный диапазон."]),
+        ]);
+        CollectionAssert.AreEqual(new[] { "000001", "000002", "000003" }, report.Results.Select(row => row.RequestNumber).ToArray());
+        CollectionAssert.AreEqual(new[] { "000002", "000003" }, report.Results[0].Conflicts.Select(row => row.RequestNumber).ToArray());
+        Assert.AreEqual("000001", report.Results[1].Conflicts.Single().RequestNumber);
+        Assert.AreEqual("000001", report.Results[2].Conflicts.Single().RequestNumber);
+        CollectionAssert.AreEqual(new[] { "000008", "000009" }, report.HistoryErrors.Select(row => row.RequestNumber).ToArray());
+        Assert.AreEqual(new RegistrySummary(6, 1), report.Registry);
+        Assert.IsEmpty(service.CheckRegistry([Existing("001")]).Results);
+    }
+
+    [TestMethod]
+    public void CheckRegistry_SweepsTenThousandIntervals()
+    {
+        DateTime origin = new(2025, 6, 12);
+        var rows = Enumerable.Range(0, 10_000).Select(index =>
+        {
+            DateTime start = origin.AddMinutes((index / 2) * 3 + index % 2);
+            return new ValidatedRow<ExistingRequest>(
+                new(index.ToString("D6"), Service, start, start.AddMinutes(1), "Создана", Email, index + 2), [], null);
+        }).ToArray();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var report = service.CheckRegistry(rows);
+        watch.Stop();
+        Console.WriteLine($"Registry 10,000 rows: {watch.Elapsed.TotalMilliseconds:F2} ms.");
+        Assert.HasCount(10_000, report.Results);
+        Assert.IsTrue(report.Results.All(result => result.Conflicts.Count == 1));
     }
 
     private static ValidatedRow<RequestToCheck> Request(int row = 2, string email = Email, string name = Service, string[]? errors = null)

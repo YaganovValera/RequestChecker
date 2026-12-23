@@ -22,22 +22,31 @@ public sealed class CheckReportViewModel : ObservableObject
 
     public CheckReportViewModel(RequestCheckReport report)
     {
+        IsRegistry = report.Registry is not null;
         int[] counts = new int[Options.Count - 1];
         foreach (CheckResult result in report.Results)
             counts[(int)result.Status]++;
 
-        Summary = Array.AsReadOnly(new[] { new CheckStatusCount(null, "Всего проверено", report.Results.Count) }
-            .Concat(Options.Skip(1).Select(option =>
-                new CheckStatusCount(option.Status, option.Label, counts[(int)option.Status!.Value])))
-            .ToArray());
+        Summary = report.Registry is { } registry
+            ? [
+                new(null, "Проверено заявок", registry.CheckedRequests),
+                new(null, "Пользователей с конфликтами", registry.UsersWithConflicts),
+                new(CheckStatus.ConflictFound, "Заявок с конфликтами", report.Results.Count),
+                new(CheckStatus.InvalidData, "Ошибок данных", report.HistoryErrors.Count)
+            ]
+            : Array.AsReadOnly(new[] { new CheckStatusCount(null, "Всего проверено", report.Results.Count) }
+                .Concat(Options.Skip(1).Select(option =>
+                    new CheckStatusCount(option.Status, option.Label, counts[(int)option.Status!.Value])))
+                .ToArray());
         HistoryErrors = Array.AsReadOnly(report.HistoryErrors.Select(error => new HistoryErrorDetails(error)).ToArray());
         ResultsView = new ListCollectionView(report.Results.ToArray()) { Filter = MatchesFilters };
     }
 
+    public bool IsRegistry { get; }
     public IReadOnlyList<CheckStatusOption> StatusOptions => Options;
     public IReadOnlyList<CheckStatusCount> Summary { get; }
     public IReadOnlyList<HistoryErrorDetails> HistoryErrors { get; }
-    public string HistoryHeading => $"Ошибки второго файла ({HistoryErrors.Count})";
+    public string HistoryHeading => $"Ошибки {(IsRegistry ? "реестра" : "второго файла")} ({HistoryErrors.Count})";
     public ICollectionView ResultsView { get; }
     public bool HasVisibleResults => !ResultsView.IsEmpty;
 

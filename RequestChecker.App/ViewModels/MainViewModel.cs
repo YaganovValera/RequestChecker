@@ -27,6 +27,9 @@ public sealed class MainViewModel : ObservableObject
         History = new ExcelFileViewModel<ExistingRequest>("Ранее созданные заявки", selectFile, reader, parser.ParseExistingRequests, requestPassword);
 
         CheckCommand = new RelayCommand(CheckRequests, () => activeCheck is null && Requests.IsLoaded && History.IsLoaded);
+        CheckRegistryCommand = new RelayCommand(() => CheckRequests(registry: true),
+            () => activeCheck is null && History.IsLoaded);
+        CancelCheckCommand = new RelayCommand(CancelCheck, () => activeCheck is { IsCancellationRequested: false });
         DownloadCommand = new RelayCommand(SaveResult,
             () => Report is not null && reportSource is not null && activeSave is null && selectResultPath is not null);
         ClearCommand = new RelayCommand(Clear, () => true);
@@ -38,6 +41,8 @@ public sealed class MainViewModel : ObservableObject
     public ExcelFileViewModel<RequestToCheck> Requests { get; }
     public ExcelFileViewModel<ExistingRequest> History { get; }
     public RelayCommand CheckCommand { get; }
+    public RelayCommand CheckRegistryCommand { get; }
+    public RelayCommand CancelCheckCommand { get; }
     public RelayCommand DownloadCommand { get; }
     public bool ExportsEncryptedWorkbook => reportSource?.IsEncrypted == true;
     public RelayCommand ClearCommand { get; }
@@ -77,37 +82,47 @@ public sealed class MainViewModel : ObservableObject
         History.Clear();
     }
 
-    private async void CheckRequests()
+    private void CheckRequests() => CheckRequests(registry: false);
+
+    private void CancelCheck()
     {
-        if (Requests.ValidationResult is not { } requests || History.ValidationResult is not { } history)
+        activeCheck?.Cancel();
+        CancelCheckCommand.NotifyCanExecuteChanged();
+    }
+
+    private async void CheckRequests(bool registry)
+    {
+        var requests = Requests.ValidationResult;
+        if (History.ValidationResult is not { } history || (!registry && requests is null))
             return;
 
         using var operation = new CancellationTokenSource();
         activeCheck = operation;
-        CheckCommand.NotifyCanExecuteChanged();
+        NotifyCheckCommands();
         ClearReport();
-        ResultMessage = "Выполняется проверка заявок…";
+        ResultMessage = registry ? "Выполняется проверка реестра…" : "Выполняется проверка заявок…";
         try
         {
             RequestCheckReport result = await Task.Run(
-                () => checkService.Check(requests.Rows, history.Rows, operation.Token), operation.Token);
+                () => registry ? checkService.CheckRegistry(history.Rows, operation.Token)
+                    : checkService.Check(requests!.Rows, history.Rows, operation.Token), operation.Token);
             if (!operation.IsCancellationRequested)
             {
-                reportSource = requests.SourceSheet;
+                reportSource = registry ? history.SourceSheet : requests!.SourceSheet;
                 Report = result;
                 Results = new CheckReportViewModel(result);
-                ResultMessage = "Проверка завершена.";
+                ResultMessage = registry ? "Проверка реестра завершена." : "Проверка завершена.";
             }
         }
         catch (OperationCanceledException) when (operation.IsCancellationRequested)
         {
+            if (History.IsLoaded)
+                ResultMessage = "Проверка отменена.";
         }
         finally
         {
             activeCheck = null;
-            if (Report is null && Requests.IsLoaded && History.IsLoaded)
-                ResultMessage = "Файлы готовы к проверке.";
-            CheckCommand.NotifyCanExecuteChanged();
+            NotifyCheckCommands();
         }
     }
 
@@ -176,7 +191,14 @@ public sealed class MainViewModel : ObservableObject
                 ResetCheck();
             else if (activeCheck is null && Report is null)
                 ResultMessage = "Файлы готовы к проверке.";
-            CheckCommand.NotifyCanExecuteChanged();
+            NotifyCheckCommands();
         }
+    }
+
+    private void NotifyCheckCommands()
+    {
+        CheckCommand.NotifyCanExecuteChanged();
+        CheckRegistryCommand.NotifyCanExecuteChanged();
+        CancelCheckCommand.NotifyCanExecuteChanged();
     }
 }
