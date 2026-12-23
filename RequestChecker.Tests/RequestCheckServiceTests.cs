@@ -209,6 +209,22 @@ public sealed class RequestCheckServiceTests
     }
 
     [TestMethod]
+    public void CheckRegistry_DoesNotMatchDuplicateRequestNumbers()
+    {
+        var first = Existing("1701", row: 2);
+        var duplicate = Existing("1701", row: 3);
+        var other = Existing("1702", row: 4);
+
+        Assert.IsEmpty(service.CheckRegistry([first, duplicate]).Results);
+
+        var results = service.CheckRegistry([first, duplicate, other]).Results;
+        CollectionAssert.AreEqual(new[] { "1701", "1701", "1702" }, results.Select(result => result.RequestNumber).ToArray());
+        Assert.AreEqual("1702", results[0].Conflicts.Single().RequestNumber);
+        Assert.AreEqual("1702", results[1].Conflicts.Single().RequestNumber);
+        CollectionAssert.AreEqual(new[] { "1701", "1701" }, results[2].Conflicts.Select(conflict => conflict.RequestNumber).ToArray());
+    }
+
+    [TestMethod]
     public void CheckRegistry_SweepsTenThousandIntervals()
     {
         DateTime origin = new(2025, 6, 12);

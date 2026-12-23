@@ -54,6 +54,9 @@ public sealed class RequestCheckService
                 foreach (var other in active.Values)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    if (MatchComparer.Equals(request.RequestNumber.Trim(), other.RequestNumber.Trim()))
+                        continue;
+
                     // The sweep removes expired intervals before enumerating matches.
                     AddConflict(request, other);
                     AddConflict(other, request);

@@ -1,3 +1,7 @@
+using System.Globalization;
+using ClosedXML.Excel;
+using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Spreadsheet;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using RequestChecker.Core;
 
@@ -7,6 +11,85 @@ namespace RequestChecker.Tests;
 public sealed class RequestSheetParserTests
 {
     private readonly RequestSheetParser parser = new(new ExcelWorkbookReader());
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ParseDates_KeepsTextInXlsxCellsFormattedAsDates(bool registry)
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.xlsx");
+        var previousCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("ru-RU");
+            string[] headers = registry
+                ? ["Услуга", "Дата и время начала предоставления доступа", "Дата и время окончания предоставления доступа",
+                    "Электронная почта пользователя", "Номер заявки", "Статус"]
+                : ["Услуга", "Дата и время начала предоставления доступа", "Дата и время окончания предоставления доступа",
+                    "Электронная почта пользователя", "Наименование ОИВ", "Наименование подвед. орг.", "Инициатор"];
+            using (var workbook = new XLWorkbook())
+            {
+                var sheet = workbook.AddWorksheet("Данные");
+                for (int column = 0; column < headers.Length; column++)
+                    sheet.Cell(1, column + 1).Value = headers[column];
+                for (int row = 2; row <= 3; row++)
+                {
+                    sheet.Cell(row, 1).Value = "Услуга";
+                    sheet.Cell(row, 4).Value = "user@example.test";
+                    for (int column = 5; column <= headers.Length; column++)
+                        sheet.Cell(row, column).Value = "120" + row;
+                }
+                sheet.Range("B2:C3").Value = new DateTime(2026, 10, 10, 9, 0, 0);
+                sheet.Range("B2:C3").Style.DateFormat.Format = "dd.mm.yyyy hh:mm:ss";
+                workbook.SaveAs(path);
+            }
+
+            const string invalidDate = "10.10.2026 09:00:00 +04:00";
+            using (var document = SpreadsheetDocument.Open(path, true))
+            {
+                var sheet = document.WorkbookPart!.WorksheetParts.Single().Worksheet;
+                foreach (var (address, value) in new[]
+                {
+                    ("B2", "10.10.2026 09:00"), ("C2", "16.10.2026 09:00:01"),
+                    ("B3", invalidDate), ("C3", "16.10.2026 09:00:01")
+                })
+                {
+                    var cell = sheet.Descendants<Cell>().Single(item => item.CellReference?.Value == address);
+                    cell.DataType = CellValues.String;
+                    cell.CellValue = new CellValue(value);
+                }
+            }
+
+            if (registry)
+            {
+                var rows = parser.ParseExistingRequests(path, "Данные").Rows;
+                AssertParsed(rows[0].Record.StartDate, rows[0].Record.EndDate, rows[0].Errors,
+                    rows[1].Record.StartDate, rows[1].InvalidRowValues);
+            }
+            else
+            {
+                var rows = parser.ParseRequestsToCheck(path, "Данные").Rows;
+                AssertParsed(rows[0].Record.StartDate, rows[0].Record.EndDate, rows[0].Errors,
+                    rows[1].Record.StartDate, rows[1].InvalidRowValues);
+            }
+
+            static void AssertParsed(DateTime? start, DateTime? end, IReadOnlyList<string> errors,
+                DateTime? invalidStart, IReadOnlyDictionary<string, object?>? invalidValues)
+            {
+                Assert.IsEmpty(errors);
+                Assert.AreEqual(new DateTime(2026, 10, 10, 9, 0, 0), start);
+                Assert.AreEqual(new DateTime(2026, 10, 16, 9, 0, 1), end);
+                Assert.AreEqual(DateTimeKind.Unspecified, start!.Value.Kind);
+                Assert.IsNull(invalidStart);
+                Assert.AreEqual(invalidDate, invalidValues!["Дата и время начала предоставления доступа"]);
+            }
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previousCulture;
+            File.Delete(path);
+        }
+    }
 
     [TestMethod]
     [DataRow("xls")]

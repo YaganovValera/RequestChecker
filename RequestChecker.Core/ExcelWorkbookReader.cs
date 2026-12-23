@@ -1,6 +1,10 @@
 using System.Security;
 using System.Security.Cryptography;
 using System.Text;
+using ClosedXML.Excel;
+using DocumentFormat.OpenXml;
+using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Spreadsheet;
 using ExcelDataReader;
 using ExcelDataReader.Exceptions;
 
@@ -61,12 +65,13 @@ public sealed class ExcelWorkbookReader
             }
 
             throw new ExcelReadException($"Лист «{sheetName}» не найден. Загрузите файл заново.");
-        }, cancellationToken, fingerprintSource, password, verifySource);
+        }, cancellationToken, fingerprintSource, password, verifySource,
+            (stream, rows) => RestoreXlsxDateText(stream, sheetName, rows, cancellationToken));
     }
 
     private static T ReadWorkbook<T>(string path, Func<IExcelDataReader, T> read,
         CancellationToken cancellationToken = default, Action<FileStream>? fingerprintSource = null, string? password = null,
-        Action<FileStream>? verifySource = null)
+        Action<FileStream>? verifySource = null, Func<FileStream, T, T>? restoreValues = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(path))
@@ -89,6 +94,8 @@ public sealed class ExcelWorkbookReader
                 result = read(reader);
 
             cancellationToken.ThrowIfCancellationRequested();
+            if (extension == ".xlsx" && restoreValues is not null)
+                result = restoreValues(stream, result);
             verifySource?.Invoke(stream);
             return result;
         }
@@ -103,6 +110,74 @@ public sealed class ExcelWorkbookReader
                 "Не удалось прочитать книгу Excel. Проверьте формат, целостность файла и наличие пароля.",
                 exception);
         }
+    }
+
+    private static IReadOnlyList<ExcelRow> RestoreXlsxDateText(FileStream stream, string sheetName,
+        IReadOnlyList<ExcelRow> rows, CancellationToken cancellationToken)
+    {
+        // ExcelDataReader can parse date-formatted text using the current culture.
+        // Recover the original text so the parser can validate its exact format.
+        Dictionary<string, (object?[] Cells, int Column)> convertedCells = new(StringComparer.OrdinalIgnoreCase);
+        ExcelRow[]? restoredRows = null;
+        for (int index = 0; index < rows.Count; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ExcelRow row = rows[index];
+            object?[]? cells = null;
+            for (int column = 0; column < row.Cells.Count; column++)
+            {
+                if (row.Cells[column] is not DateTimeOffset)
+                    continue;
+
+                cells ??= row.Cells.ToArray();
+                string address = $"{XLHelper.GetColumnLetterFromNumber(column + 1)}{row.SourceRowNumber}";
+                convertedCells.Add(address, (cells, column));
+            }
+
+            if (cells is not null)
+            {
+                restoredRows ??= rows.ToArray();
+                restoredRows[index] = row with { Cells = Array.AsReadOnly(cells) };
+            }
+        }
+
+        if (restoredRows is null)
+            return rows;
+
+        stream.Position = 0;
+        if (stream.ReadByte() != 'P' || stream.ReadByte() != 'K')
+            return rows;
+
+        stream.Position = 0;
+        using var document = SpreadsheetDocument.Open(stream, false);
+        var workbook = document.WorkbookPart!;
+        var sheet = workbook.Workbook.Sheets!.Elements<Sheet>()
+            .First(item => string.Equals(item.Name?.Value, sheetName, StringComparison.Ordinal));
+        using var xml = OpenXmlReader.Create(workbook.GetPartById(sheet.Id!.Value!));
+        while (convertedCells.Count > 0 && xml.Read())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!xml.IsStartElement || xml.ElementType != typeof(Cell))
+                continue;
+
+            string? address = xml.Attributes.FirstOrDefault(attribute => attribute.LocalName == "r").Value;
+            if (address is null || !convertedCells.Remove(address, out var target))
+                continue;
+
+            if (xml.LoadCurrentElement() is not Cell cell)
+                continue;
+
+            string? text = cell.DataType?.Value switch
+            {
+                var type when type == CellValues.String => cell.CellValue?.Text,
+                var type when type == CellValues.InlineString => cell.InlineString?.InnerText,
+                _ => null
+            };
+            if (text is not null)
+                target.Cells[target.Column] = text;
+        }
+
+        return Array.AsReadOnly(restoredRows);
     }
 
     private static IReadOnlyList<T> ReadSheets<T>(IExcelDataReader reader, Func<IExcelDataReader, T> readSheet,
