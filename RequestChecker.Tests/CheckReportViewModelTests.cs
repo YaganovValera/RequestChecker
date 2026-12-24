@@ -28,14 +28,14 @@ public sealed class CheckReportViewModelTests
                     "Дата и время окончания предоставления доступа", "Статус", "Электронная почта пользователя"];
                 for (int i = 0; i < headings.Length; i++)
                     sheet.Cell(1, i + 1).Value = headings[i];
-                for (int row = 2; row <= 5; row++)
+                for (int row = 2; row <= 7; row++)
                 {
                     sheet.Cell(row, 1).Value = row.ToString("D6");
                     sheet.Cell(row, 2).Value = "Услуга";
                     sheet.Cell(row, 3).Value = row == 5 ? "12.06.2026" : "12.06.2026 10:00";
-                    sheet.Cell(row, 4).Value = "12.06.2026 12:00";
+                    sheet.Cell(row, 4).Value = row is 2 or 7 ? "11.07.2026 12:00" : "12.06.2026 12:00";
                     sheet.Cell(row, 5).Value = row == 4 ? "Отклонена" : row == 3 ? "Отменена" : "Создана";
-                    sheet.Cell(row, 6).Value = "test@example.test";
+                    sheet.Cell(row, 6).Value = row >= 6 ? $"user{row}@example.test" : "test@example.test";
                 }
                 sheet.Cell("A2").Style.Font.Bold = true;
                 sheet.Cell("A3").Value = 3;
@@ -51,20 +51,32 @@ public sealed class CheckReportViewModelTests
             main.CheckRegistryCommand.Execute(null);
             WaitUntil(() => main.DownloadCommand.CanExecute(null));
             Assert.IsTrue(main.Results!.IsRegistry);
-            Assert.AreEqual(new RegistrySummary(2, 1), main.Report!.Registry);
+            Assert.AreEqual(new RegistrySummary(4, 2), main.Report!.Registry);
+            CollectionAssert.AreEqual(new[] { 4, 2, 3, 1 }, main.Results.Summary.Select(item => item.Count).ToArray());
             Assert.AreEqual("000005", main.Report.HistoryErrors.Single().RequestNumber);
+            main.Results.SelectedResult = main.Report.Results[1];
+            var details = main.Results.Details!;
+            Assert.HasCount(2, details.Reasons);
+            Assert.AreEqual("1", details.Fields.Single(field => field.Name == "Срок доступа (календарные дни)").Value);
             main.Results.SearchText = "скрыть все строки";
             main.DownloadCommand.Execute(null);
             WaitUntil(() => main.DownloadCommand.CanExecute(null));
             using (var workbook = new XLWorkbook(output))
             {
                 var sheet = workbook.Worksheets.Single();
-                Assert.AreEqual(3, sheet.LastRowUsed()!.RowNumber());
+                Assert.AreEqual(4, sheet.LastRowUsed()!.RowNumber());
                 Assert.AreEqual("000002", sheet.Cell("A2").GetString());
                 Assert.IsTrue(sheet.Cell("A2").Style.Font.Bold);
                 Assert.AreEqual("000003", sheet.Cell("H2").GetString());
                 Assert.AreEqual("000002", sheet.Cell("H3").GetString());
-                Assert.AreEqual("A1:H3", sheet.AutoFilter.Range!.RangeAddress.ToStringRelative());
+                Assert.AreEqual("000006", sheet.Cell("A4").GetString());
+                Assert.IsTrue(sheet.Cell("H4").IsEmpty());
+                Assert.AreEqual("Причина конфликта", sheet.Cell("I1").GetString());
+                Assert.AreEqual("Пересечение периодов доступа.", sheet.Cell("I2").GetString());
+                const string durationReason = "Срок действия заявки составляет 1 календарный день вместо 30.";
+                Assert.AreEqual($"Пересечение периодов доступа.\n{durationReason}", sheet.Cell("I3").GetString());
+                Assert.AreEqual(durationReason, sheet.Cell("I4").GetString());
+                Assert.AreEqual("A1:I4", sheet.AutoFilter.Range!.RangeAddress.ToStringRelative());
             }
             CollectionAssert.AreEqual(baseline, File.ReadAllBytes(input));
             main.Requests.SelectFileCommand.Execute(null);

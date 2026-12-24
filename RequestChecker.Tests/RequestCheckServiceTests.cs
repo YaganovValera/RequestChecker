@@ -192,10 +192,10 @@ public sealed class RequestCheckServiceTests
             Existing("000001", row: 2, start: 4, end: 8),
             Existing("000002", row: 3, start: 8, end: 9, status: " Отменена ", email: " " + Email.ToUpperInvariant(), name: Service.ToUpperInvariant()),
             Existing("000003", row: 4, start: 5, end: 6),
-            Existing("000004", row: 5, start: 10, end: 11),
+            Existing("000004", row: 5, start: 10, end: 11, endDayOffset: 29),
             Existing("000005", row: 6, status: " Отклонена "),
-            Existing("000006", row: 7, name: "Другая услуга"),
-            Existing("000007", row: 8, email: "other@example.test"),
+            Existing("000006", row: 7, name: "Другая услуга", endDayOffset: 29),
+            Existing("000007", row: 8, email: "other@example.test", endDayOffset: 29),
             Existing("000008", row: 9, withMissingStart: true, errors: ["Отсутствует время начала."]),
             Existing("000009", row: 10, start: 8, end: 4, errors: ["Некорректный диапазон."]),
         ]);
@@ -205,15 +205,15 @@ public sealed class RequestCheckServiceTests
         Assert.AreEqual("000001", report.Results[2].Conflicts.Single().RequestNumber);
         CollectionAssert.AreEqual(new[] { "000008", "000009" }, report.HistoryErrors.Select(row => row.RequestNumber).ToArray());
         Assert.AreEqual(new RegistrySummary(6, 1), report.Registry);
-        Assert.IsEmpty(service.CheckRegistry([Existing("001")]).Results);
+        Assert.IsEmpty(service.CheckRegistry([Existing("001", endDayOffset: 29)]).Results);
     }
 
     [TestMethod]
     public void CheckRegistry_DoesNotMatchDuplicateRequestNumbers()
     {
-        var first = Existing("1701", row: 2);
-        var duplicate = Existing("1701", row: 3);
-        var other = Existing("1702", row: 4);
+        var first = Existing("1701", row: 2, endDayOffset: 29);
+        var duplicate = Existing("1701", row: 3, endDayOffset: 29);
+        var other = Existing("1702", row: 4, endDayOffset: 29);
 
         Assert.IsEmpty(service.CheckRegistry([first, duplicate]).Results);
 
@@ -222,6 +222,78 @@ public sealed class RequestCheckServiceTests
         Assert.AreEqual("1702", results[0].Conflicts.Single().RequestNumber);
         Assert.AreEqual("1702", results[1].Conflicts.Single().RequestNumber);
         CollectionAssert.AreEqual(new[] { "1701", "1701" }, results[2].Conflicts.Select(conflict => conflict.RequestNumber).ToArray());
+    }
+
+    [TestMethod]
+    [DataRow("2026-04-01 10:00", "2026-04-29 12:00", 29, "календарных дней")]
+    [DataRow("2026-04-01 23:59", "2026-04-30 00:01", 30, null)]
+    [DataRow("2026-05-01 00:01", "2026-05-31 23:59", 31, "календарный день")]
+    [DataRow("2026-04-01 10:00", "2026-04-01 12:00", 1, "календарный день")]
+    [DataRow("2025-12-15 10:00", "2026-01-13 12:00", 30, null)]
+    [DataRow("2028-02-01 00:01", "2028-03-01 23:59", 30, null)]
+    public void CheckRegistry_ValidatesInclusiveCalendarDaysForASingleRequest(
+        string start, string end, int days, string? expectedUnit)
+    {
+        var row = Existing("000001");
+        row = row with { Record = row.Record with { StartDate = Parse(start), EndDate = Parse(end) } };
+
+        var report = service.CheckRegistry([row]);
+        Assert.IsEmpty(report.HistoryErrors);
+        Assert.AreEqual(new RegistrySummary(1, expectedUnit is null ? 0 : 1), report.Registry);
+        if (expectedUnit is null)
+        {
+            Assert.IsEmpty(report.Results);
+            return;
+        }
+
+        var result = report.Results.Single();
+        Assert.AreEqual(CheckStatus.ConflictFound, result.Status);
+        Assert.AreEqual(days, result.RegistryAccessDurationDays);
+        Assert.IsEmpty(result.Conflicts);
+        Assert.AreEqual($"Срок действия заявки составляет {days} {expectedUnit} вместо 30.",
+            result.GetRegistryConflictReasons().Single());
+
+        static DateTime Parse(string value) => DateTime.ParseExact(value, "yyyy-MM-dd HH:mm",
+            System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    [TestMethod]
+    public void CheckRegistry_ValidatesDurationOnlyForEligibleRows()
+    {
+        var report = service.CheckRegistry([
+            Existing("1", row: 2, status: " оТКЛОНЕНА "),
+            Existing("2", row: 3, withMissingStart: true, errors: ["Отсутствует время начала."]),
+            Existing("3", row: 4, start: 8, end: 4),
+            Existing("4", row: 5, withMissingStart: true),
+        ]);
+
+        Assert.AreEqual(new RegistrySummary(0, 0), report.Registry);
+        Assert.IsEmpty(report.Results);
+        CollectionAssert.AreEqual(new[] { "2", "3", "4" }, report.HistoryErrors.Select(error => error.RequestNumber).ToArray());
+        Assert.AreEqual("Отсутствует время начала.", report.HistoryErrors[0].Reasons.Single());
+    }
+
+    [TestMethod]
+    public void CheckRegistry_ReportsBothReasonsOnceAndCountsAffectedUsers()
+    {
+        var report = service.CheckRegistry([
+            Existing("1", row: 2, endDayOffset: 29),
+            Existing("2", row: 3, endDayOffset: 28),
+            Existing("3", row: 4, email: "other@example.test", status: "Отменена"),
+        ]);
+
+        Assert.AreEqual(new RegistrySummary(3, 2), report.Registry);
+        CollectionAssert.AreEqual(new[] { 2, 3, 4 }, report.Results.Select(result => result.SourceRowNumber).ToArray());
+        CollectionAssert.AreEqual(new[] { 1, 2, 1 }, report.Results.Select(result => result.ConflictCount).ToArray());
+        Assert.AreEqual("2", report.Results[0].Conflicts.Single().RequestNumber);
+        Assert.AreEqual("Пересечение периодов доступа.", report.Results[0].GetRegistryConflictReasons().Single());
+        Assert.AreEqual("1", report.Results[1].Conflicts.Single().RequestNumber);
+        CollectionAssert.AreEqual(new[] { "Пересечение периодов доступа.",
+            "Срок действия заявки составляет 29 календарных дней вместо 30." },
+            report.Results[1].GetRegistryConflictReasons().ToArray());
+        Assert.IsEmpty(report.Results[2].Conflicts);
+        Assert.AreEqual("Срок действия заявки составляет 1 календарный день вместо 30.",
+            report.Results[2].GetRegistryConflictReasons().Single());
     }
 
     [TestMethod]
@@ -246,8 +318,9 @@ public sealed class RequestCheckServiceTests
         => new(new RequestToCheck(name, At(4), At(8), "Орган", "Организация", "Инициатор", email, row), errors ?? [], null);
 
     private static ValidatedRow<ExistingRequest> Existing(string number, int row = 2, string email = Email,
-        string name = Service, string status = "Создана", int start = 4, int end = 8, bool withMissingStart = false, string[]? errors = null)
-        => new(new ExistingRequest(number, name, withMissingStart ? null : At(start), At(end), status, email, row), errors ?? [], null);
+        string name = Service, string status = "Создана", int start = 4, int end = 8, bool withMissingStart = false,
+        string[]? errors = null, int endDayOffset = 0)
+        => new(new ExistingRequest(number, name, withMissingStart ? null : At(start), At(end).AddDays(endDayOffset), status, email, row), errors ?? [], null);
 
     private static DateTime At(int hour) => new(2025, 6, 12, hour, 0, 0);
 }

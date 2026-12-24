@@ -38,6 +38,9 @@ public sealed class CheckResultDetails
         ];
         if (result.RequestNumber is string number)
             Fields = [Field("Номер заявки", number), ..Fields.Take(4)];
+        if (result.RegistryAccessDurationDays is int days)
+            Fields = [..Fields, Field("Срок доступа (календарные дни)", days)];
+        Reasons = result.RegistryAccessDurationDays is null ? result.Errors : result.GetRegistryConflictReasons().ToArray();
         Warnings = Array.AsReadOnly(result.Warnings.Select(warning => new HistoryErrorDetails(warning)).ToArray());
 
         RequestField Field(string name, object? parsed)
@@ -54,5 +57,7 @@ public sealed class CheckResultDetails
 
     public CheckResult Result { get; }
     public IReadOnlyList<RequestField> Fields { get; }
+    public string ReasonsHeading => Result.RegistryAccessDurationDays is null ? "Причины ошибок" : "Причины конфликта";
+    public IReadOnlyList<string> Reasons { get; }
     public IReadOnlyList<HistoryErrorDetails> Warnings { get; }
 }

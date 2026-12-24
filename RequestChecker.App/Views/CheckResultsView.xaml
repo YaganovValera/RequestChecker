@@ -186,14 +186,14 @@
                     <StackPanel.Style>
                         <Style TargetType="StackPanel">
                             <Style.Triggers>
-                                <DataTrigger Binding="{Binding Result.Errors.Count}" Value="0">
+                                <DataTrigger Binding="{Binding Reasons.Count}" Value="0">
                                     <Setter Property="Visibility" Value="Collapsed" />
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
                     </StackPanel.Style>
-                    <TextBlock Text="Причины ошибок" Style="{StaticResource SectionTitle}" />
-                    <ItemsControl ItemsSource="{Binding Result.Errors}">
+                    <TextBlock Text="{Binding ReasonsHeading}" Style="{StaticResource SectionTitle}" />
+                    <ItemsControl ItemsSource="{Binding Reasons}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <TextBox Style="{StaticResource SelectableText}" Text="{Binding Mode=OneWay}" Margin="0,0,0,5" />
@@ -346,7 +346,7 @@
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
-                                    <DataGridTextColumn Header="Конфликты" Binding="{Binding Conflicts.Count}" Width="86" MinWidth="86" ElementStyle="{StaticResource GridText}" />
+                                    <DataGridTextColumn Header="Конфликты" Binding="{Binding ConflictCount}" Width="86" MinWidth="86" ElementStyle="{StaticResource GridText}" />
                                     <DataGridTemplateColumn x:Name="RequestNumberColumn" DisplayIndex="0" Visibility="Collapsed"
                                                             Header="Номер заявки" SortMemberPath="RequestNumber"
                                                             ClipboardContentBinding="{Binding RequestNumber}" Width="110">

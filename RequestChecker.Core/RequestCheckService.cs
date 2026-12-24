@@ -9,8 +9,8 @@ public sealed class RequestCheckService
     {
         cancellationToken.ThrowIfCancellationRequested();
         var users = new Dictionary<string, Dictionary<string, List<ExistingRequest>>>(MatchComparer);
+        var durations = new Dictionary<int, int>();
         List<ExistingRequestError> errors = [];
-        int checkedCount = 0;
         foreach (var row in rows)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -33,7 +33,7 @@ public sealed class RequestCheckService
             if (!services.TryGetValue(key, out var group))
                 services.Add(key, group = []);
             group.Add(request);
-            checkedCount++;
+            durations.Add(request.SourceRowNumber, (end.Date - start.Date).Days + 1);
         }
 
         var conflicts = new Dictionary<int, List<ExistingRequest>>();
@@ -72,19 +72,23 @@ public sealed class RequestCheckService
         {
             cancellationToken.ThrowIfCancellationRequested();
             ExistingRequest request = row.Record;
-            if (!conflicts.TryGetValue(request.SourceRowNumber, out var matches))
+            if (!durations.TryGetValue(request.SourceRowNumber, out int duration))
+                continue;
+            conflicts.TryGetValue(request.SourceRowNumber, out var matches);
+            if (matches is null && duration == CheckResult.RequiredRegistryAccessDays)
                 continue;
             affected.Add(request.UserEmail.Trim());
             var display = new RequestToCheck(request.Service, request.StartDate, request.EndDate, "", "", "",
                 request.UserEmail, request.SourceRowNumber);
             results.Add(new CheckResult(display, CheckStatus.ConflictFound, [],
-                matches.OrderBy(match => match.SourceRowNumber)
-                    .Select(match => CreateConflict(match, match.StartDate!.Value, match.EndDate!.Value, match.RegistryNumber)).ToArray(), [])
+                matches?.OrderBy(match => match.SourceRowNumber)
+                    .Select(match => CreateConflict(match, match.StartDate!.Value, match.EndDate!.Value, match.RegistryNumber)).ToArray() ?? [], [])
             {
-                RequestNumber = request.RegistryNumber
+                RequestNumber = request.RegistryNumber,
+                RegistryAccessDurationDays = duration
             });
         }
-        return new(results.AsReadOnly(), errors.AsReadOnly()) { Registry = new(checkedCount, affected.Count) };
+        return new(results.AsReadOnly(), errors.AsReadOnly()) { Registry = new(durations.Count, affected.Count) };
 
         void AddConflict(ExistingRequest request, ExistingRequest other)
         {

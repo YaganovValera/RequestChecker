@@ -14,6 +14,7 @@ public sealed class XlsxReportExporter
     private const string DateTimeFormat = "dd.mm.yyyy hh:mm:ss";
     internal const string ResultHeader = "Результат проверки";
     internal const string ConflictsHeader = "Конфликтующие заявки";
+    private const string ConflictReasonHeader = "Причина конфликта";
     internal static string StatusColor(CheckStatus status) => status switch
     {
         CheckStatus.ConflictFound => "FCE8EB",
@@ -148,12 +149,14 @@ public sealed class XlsxReportExporter
         int columnCount = 0;
         int resultColumn = 0;
         int conflictsColumn = 0;
+        int reasonColumn = 0;
         for (int index = 0; index < columns.Length; index++)
         {
             string name = index < header.Cells.Count ? NormalizeHeader(header.Cells[index]) : "";
             bool isResult = string.Equals(name, ResultHeader, StringComparison.OrdinalIgnoreCase);
             bool isConflicts = string.Equals(name, ConflictsHeader, StringComparison.OrdinalIgnoreCase);
-            if ((isResult && resultColumn > 0) || (isConflicts && conflictsColumn > 0))
+            bool isReason = registry && string.Equals(name, ConflictReasonHeader, StringComparison.OrdinalIgnoreCase);
+            if ((isResult && resultColumn > 0) || (isConflicts && conflictsColumn > 0) || (isReason && reasonColumn > 0))
                 continue;
 
             columns[index] = ++columnCount;
@@ -161,12 +164,16 @@ public sealed class XlsxReportExporter
                 resultColumn = columnCount;
             if (isConflicts)
                 conflictsColumn = columnCount;
+            if (isReason)
+                reasonColumn = columnCount;
         }
 
         if (resultColumn == 0)
             resultColumn = ++columnCount;
         if (conflictsColumn == 0)
             conflictsColumn = ++columnCount;
+        if (registry && reasonColumn == 0)
+            reasonColumn = ++columnCount;
         if (columnCount > MaxColumns)
             throw new InvalidOperationException($"На лист «{source.Name}» требуется {columnCount} столбцов. Предел XLSX — {MaxColumns}.");
 
@@ -174,6 +181,11 @@ public sealed class XlsxReportExporter
         IXLWorksheet sheet = workbook.AddWorksheet(source.Name);
         sheet.Columns(1, columnCount).Width = 24;
         sheet.Column(conflictsColumn).Style.Alignment.WrapText = true;
+        if (registry)
+        {
+            sheet.Column(reasonColumn).Width = 58;
+            sheet.Column(reasonColumn).Style.Alignment.WrapText = true;
+        }
         int outputRow = 0;
         if (original is not null)
         {
@@ -197,7 +209,8 @@ public sealed class XlsxReportExporter
             for (int index = 0; index < row.Cells.Count; index++)
             {
                 int column = columns[index];
-                if (column == 0 || column == resultColumn || column == conflictsColumn || row.Cells[index] is not { } value)
+                if (column == 0 || column == resultColumn || column == conflictsColumn || column == reasonColumn
+                    || row.Cells[index] is not { } value)
                     continue;
 
                 var cell = sheet.Cell(rowNumber, column);
@@ -210,6 +223,8 @@ public sealed class XlsxReportExporter
             {
                 WriteText(sheet.Cell(rowNumber, resultColumn), ResultHeader);
                 WriteText(sheet.Cell(rowNumber, conflictsColumn), ConflictsHeader);
+                if (registry)
+                    WriteText(sheet.Cell(rowNumber, reasonColumn), ConflictReasonHeader);
                 continue;
             }
 
@@ -220,6 +235,8 @@ public sealed class XlsxReportExporter
             sheet.Cell(rowNumber, resultColumn).Style.Fill.BackgroundColor = XLColor.FromHtml("#" + StatusColor(result.Status));
             WriteText(sheet.Cell(rowNumber, conflictsColumn),
                 string.Join('\n', result.Conflicts.Select(conflict => conflict.RequestNumber)));
+            if (registry)
+                WriteText(sheet.Cell(rowNumber, reasonColumn), string.Join('\n', result.GetRegistryConflictReasons()));
         }
 
         if (remaining.Count > 0)
