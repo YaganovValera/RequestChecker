@@ -2,19 +2,33 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Threading;
 using RequestChecker.App.ViewModels;
 
 namespace RequestChecker.App.Views;
 
 public partial class CheckResultsView : UserControl
 {
+    private readonly DispatcherTimer freeNumberResizeTimer;
     private int renderedFreeNumberColumns;
+    private bool freeNumberTableReady;
 
     public CheckResultsView()
     {
         InitializeComponent();
+        freeNumberResizeTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(120)
+        };
+        freeNumberResizeTimer.Tick += (_, _) =>
+        {
+            freeNumberResizeTimer.Stop();
+            SyncFreeNumberTable();
+        };
+        Unloaded += (_, _) => freeNumberResizeTimer.Stop();
         DataContextChanged += (_, args) =>
         {
+            freeNumberResizeTimer.Stop();
             bool registry = args.NewValue is CheckReportViewModel { IsRegistry: true };
             RequestNumberColumn.Visibility = registry ? Visibility.Visible : Visibility.Collapsed;
             SourceRowColumn.Visibility = ResultStatusColumn.Visibility = registry ? Visibility.Collapsed : Visibility.Visible;
@@ -22,6 +36,7 @@ public partial class CheckResultsView : UserControl
             StatusPicker.Visibility = StatusPickerLabel.Visibility = registry ? Visibility.Collapsed : Visibility.Visible;
             StatusPickerColumn.Width = new GridLength(registry ? 0 : 178);
             renderedFreeNumberColumns = 0;
+            freeNumberTableReady = false;
             FreeNumbersGrid.Columns.Clear();
             if (!registry)
                 ResultsTabs.SelectedIndex = 0;
@@ -45,8 +60,17 @@ public partial class CheckResultsView : UserControl
 
     private void OnFreeNumbersSizeChanged(object sender, SizeChangedEventArgs args)
     {
-        if (args.WidthChanged)
+        if (!args.WidthChanged)
+            return;
+
+        if (!freeNumberTableReady)
+        {
             SyncFreeNumberTable();
+            return;
+        }
+
+        freeNumberResizeTimer.Stop();
+        freeNumberResizeTimer.Start();
     }
 
     private void SyncFreeNumberTable()
@@ -64,13 +88,28 @@ public partial class CheckResultsView : UserControl
         if (items > 0)
             columns = Math.Min(columns, items);
 
-        model.SetFreeNumberColumns(columns);
-        if (renderedFreeNumberColumns == columns)
+        if (freeNumberTableReady
+            && renderedFreeNumberColumns == columns
+            && FreeNumbersGrid.Columns.Count == columns)
             return;
 
-        FreeNumbersGrid.Columns.Clear();
+        string[] selected = SelectedFreeNumberValues().ToArray();
+        model.SetFreeNumberColumns(columns);
+        EnsureFreeNumberColumns(columns);
+        RestoreFreeNumberSelection(model, selected);
+        freeNumberTableReady = FreeNumbersGrid.Columns.Count > 0;
+    }
+
+    private void EnsureFreeNumberColumns(int columns)
+    {
+        if (renderedFreeNumberColumns == columns && FreeNumbersGrid.Columns.Count == columns)
+            return;
+
         var textStyle = (Style)FindResource("FreeNumberGridText");
-        for (int index = 0; index < columns; index++)
+        while (FreeNumbersGrid.Columns.Count > columns)
+            FreeNumbersGrid.Columns.RemoveAt(FreeNumbersGrid.Columns.Count - 1);
+
+        for (int index = FreeNumbersGrid.Columns.Count; index < columns; index++)
         {
             FreeNumbersGrid.Columns.Add(new DataGridTextColumn
             {
@@ -83,6 +122,34 @@ public partial class CheckResultsView : UserControl
         }
 
         renderedFreeNumberColumns = columns;
+    }
+
+    private void RestoreFreeNumberSelection(CheckReportViewModel model, IReadOnlyList<string> selected)
+    {
+        if (selected.Count == 0)
+            return;
+
+        FreeNumbersGrid.UpdateLayout();
+        FreeNumbersGrid.SelectedCells.Clear();
+        IReadOnlyList<string> items = model.FreeRequestNumbers?.DisplayItems ?? [];
+        if (items.Count == 0 || model.FreeNumberColumns <= 0)
+            return;
+
+        var positions = new Dictionary<string, int>(items.Count, StringComparer.Ordinal);
+        for (int index = 0; index < items.Count; index++)
+            positions.TryAdd(items[index], index);
+
+        int columns = model.FreeNumberColumns;
+        foreach (string value in selected.Distinct(StringComparer.Ordinal))
+        {
+            if (!positions.TryGetValue(value, out int index))
+                continue;
+
+            int row = index / columns;
+            int column = index % columns;
+            if (row < FreeNumbersGrid.Items.Count && column < FreeNumbersGrid.Columns.Count)
+                FreeNumbersGrid.SelectedCells.Add(new DataGridCellInfo(FreeNumbersGrid.Items[row], FreeNumbersGrid.Columns[column]));
+        }
     }
 
     private void OnCanCopySelectedFreeNumbers(object sender, CanExecuteRoutedEventArgs args)

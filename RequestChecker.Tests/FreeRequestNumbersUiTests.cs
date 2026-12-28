@@ -99,12 +99,55 @@ public sealed class FreeRequestNumbersUiTests
                 Assert.AreEqual(model.FreeRequestNumbers.ListedNumbers[1].ToString(), CellText(model, 0, 1));
 
             window.Width = 760;
-            Arrange(window);
+            WaitForDebouncedResize(window);
             int narrowColumns = grid.Columns.Count;
             Assert.IsTrue(narrowColumns < wideColumns);
             Assert.IsTrue(narrowColumns >= 1);
             CollectionAssert.AreEqual(model.FreeRequestNumbers.ListedNumbers.Select(number => number.ToString()).ToArray(), VisibleNumbers(model));
             Assert.IsTrue(Find<DataGridRow>(grid).Count() < 80);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [STATestMethod]
+    public void FreeNumbersResizePreservesSelectionAndKeepsExistingColumns()
+    {
+        var model = CreateRegistryModel(Enumerable.Range(1, 40).Where(number => number % 3 != 0).Select(number => number.ToString()).ToArray());
+        var view = new CheckResultsView { DataContext = model };
+        var window = CreateHost(view, 1280, 720);
+        try
+        {
+            window.Show();
+            Arrange(window);
+            Find<TabControl>(view).Single().SelectedItem = view.FindName("FreeNumbersTab");
+            Arrange(window);
+
+            DataGrid grid = FindGrid(view, "Свободные номера");
+            int initialColumns = grid.Columns.Count;
+            Assert.IsGreaterThan(1, initialColumns);
+            DataGridColumn firstColumn = grid.Columns[0];
+            SelectCells(grid, (IndexOf(model, "6") / model.FreeNumberColumns, IndexOf(model, "6") % model.FreeNumberColumns),
+                (IndexOf(model, "12") / model.FreeNumberColumns, IndexOf(model, "12") % model.FreeNumberColumns));
+            Arrange(window);
+            CollectionAssert.AreEquivalent(new[] { "6", "12" }, SelectedNumbers(grid).ToArray());
+
+            window.Width = 1276;
+            WaitForDebouncedResize(window);
+            Assert.AreEqual(initialColumns, grid.Columns.Count);
+            Assert.AreSame(firstColumn, grid.Columns[0]);
+            CollectionAssert.AreEquivalent(new[] { "6", "12" }, SelectedNumbers(grid).ToArray());
+
+            window.Width = 760;
+            WaitForDebouncedResize(window);
+            Assert.IsTrue(grid.Columns.Count < initialColumns);
+            Assert.AreSame(firstColumn, grid.Columns[0]);
+            CollectionAssert.AreEquivalent(new[] { "6", "12" }, SelectedNumbers(grid).ToArray());
+            Assert.IsTrue(grid.EnableRowVirtualization);
+            view.CopySelectedFreeNumbers();
+            Assert.AreEqual("6" + Environment.NewLine + "12", ReadClipboard());
         }
         finally
         {
@@ -374,6 +417,12 @@ public sealed class FreeRequestNumbersUiTests
         return index;
     }
 
+    private static IEnumerable<string> SelectedNumbers(DataGrid grid) =>
+        grid.SelectedCells
+            .Where(cell => cell.Item is FreeNumberTableRow && cell.Column is not null)
+            .Select(cell => ((FreeNumberTableRow)cell.Item)[grid.Columns.IndexOf(cell.Column)])
+            .Where(value => value.Length > 0);
+
     private static void SelectCells(DataGrid grid, params (int Row, int Column)[] cells)
     {
         grid.SelectedCells.Clear();
@@ -423,6 +472,18 @@ public sealed class FreeRequestNumbersUiTests
         window.UpdateLayout();
         window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
         window.UpdateLayout();
+    }
+
+    private static void WaitForDebouncedResize(Window window)
+    {
+        var watch = Stopwatch.StartNew();
+        while (watch.Elapsed < TimeSpan.FromMilliseconds(220))
+        {
+            window.Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
+            Thread.Sleep(20);
+        }
+
+        Arrange(window);
     }
 
     private static void WaitUntil(Func<bool> ready)
