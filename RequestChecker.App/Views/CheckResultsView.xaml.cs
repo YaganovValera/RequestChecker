@@ -17,7 +17,16 @@ public partial class CheckResultsView : UserControl
             RequestNumberColumn.DisplayIndex = registry ? 0 : 7;
             StatusPicker.Visibility = StatusPickerLabel.Visibility = registry ? Visibility.Collapsed : Visibility.Visible;
             StatusPickerColumn.Width = new GridLength(registry ? 0 : 178);
+            if (!registry && Window.GetWindow(this) is MainWindow main)
+                main.CloseFreeNumbersWindow();
         };
+    }
+
+    private void OnOpenFreeNumbers(object sender, RoutedEventArgs args)
+    {
+        if (DataContext is CheckReportViewModel { FreeRequestNumbers: { } result }
+            && Window.GetWindow(this) is MainWindow main)
+            main.ShowFreeNumbersWindow(result);
     }
 
     private void OnResultsSizeChanged(object sender, SizeChangedEventArgs args)

@@ -1,16 +1,49 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
 using RequestChecker.App.ViewModels;
+using RequestChecker.App.Views;
+using RequestChecker.Core;
 
 namespace RequestChecker.App;
 
 public partial class MainWindow : Window
 {
+    private FreeRequestNumbersWindow? freeNumbersWindow;
+
     public MainWindow()
     {
         InitializeComponent();
-        DataContext = new MainViewModel(SelectExcelFile, SelectResultPath, RequestPassword);
+        var viewModel = new MainViewModel(SelectExcelFile, SelectResultPath, RequestPassword);
+        viewModel.PropertyChanged += OnMainPropertyChanged;
+        DataContext = viewModel;
+    }
+
+    internal void ShowFreeNumbersWindow(FreeRequestNumberSearchResult result)
+    {
+        if (freeNumbersWindow is { IsVisible: true })
+        {
+            freeNumbersWindow.Activate();
+            return;
+        }
+
+        freeNumbersWindow = new FreeRequestNumbersWindow(result) { Owner = this };
+        freeNumbersWindow.Closed += (_, _) => freeNumbersWindow = null;
+        freeNumbersWindow.Show();
+    }
+
+    internal void CloseFreeNumbersWindow()
+    {
+        freeNumbersWindow?.Close();
+        freeNumbersWindow = null;
+    }
+
+    private void OnMainPropertyChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName is nameof(MainViewModel.Results) or nameof(MainViewModel.Report)
+            && DataContext is MainViewModel { Results: null })
+            CloseFreeNumbersWindow();
     }
 
     private string? RequestPassword(string fileName, bool incorrect)

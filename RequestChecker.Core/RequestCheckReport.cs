@@ -19,6 +19,7 @@ public sealed record RequestCheckReport(
     IReadOnlyList<ExistingRequestError> HistoryErrors)
 {
     public RegistrySummary? Registry { get; init; }
+    public FreeRequestNumberSearchResult? FreeRequestNumbers { get; init; }
 }
 
 public sealed record RegistrySummary(int CheckedRequests, int UsersWithConflicts);

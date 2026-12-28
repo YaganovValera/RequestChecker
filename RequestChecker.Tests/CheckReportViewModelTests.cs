@@ -52,7 +52,9 @@ public sealed class CheckReportViewModelTests
             WaitUntil(() => main.DownloadCommand.CanExecute(null));
             Assert.IsTrue(main.Results!.IsRegistry);
             Assert.AreEqual(new RegistrySummary(4, 2), main.Report!.Registry);
-            CollectionAssert.AreEqual(new[] { 4, 2, 3, 1 }, main.Results.Summary.Select(item => item.Count).ToArray());
+            CollectionAssert.AreEqual(new[] { 4L, 2L, 3L, 1L, 0L }, main.Results.Summary.Select(item => item.Count).ToArray());
+            Assert.AreEqual("Свободных номеров", main.Results.Summary[4].Label);
+            Assert.AreEqual(0, main.Report.FreeRequestNumbers!.FreeCount);
             Assert.AreEqual("000005", main.Report.HistoryErrors.Single().RequestNumber);
             main.Results.SelectedResult = main.Report.Results[1];
             var details = main.Results.Details!;
@@ -63,7 +65,9 @@ public sealed class CheckReportViewModelTests
             WaitUntil(() => main.DownloadCommand.CanExecute(null));
             using (var workbook = new XLWorkbook(output))
             {
-                var sheet = workbook.Worksheets.Single();
+                Assert.AreEqual(2, workbook.Worksheets.Count);
+                var sheet = workbook.Worksheet("Реестр");
+                Assert.AreEqual("Свободные номера не найдены", workbook.Worksheet("Свободные номера").Cell(1, 1).GetString());
                 Assert.AreEqual(4, sheet.LastRowUsed()!.RowNumber());
                 Assert.AreEqual("000002", sheet.Cell("A2").GetString());
                 Assert.IsTrue(sheet.Cell("A2").Style.Font.Bold);
@@ -112,7 +116,7 @@ public sealed class CheckReportViewModelTests
         var view = new CheckReportViewModel(report);
 
         CollectionAssert.AreEqual(new[] { 8, 3, 5, 4, 7 }, VisibleRowNumbers(view));
-        CollectionAssert.AreEqual(new[] { 5, 2, 1, 1, 1 }, view.Summary.Select(item => item.Count).ToArray());
+        CollectionAssert.AreEqual(new[] { 5L, 2L, 1L, 1L, 1L }, view.Summary.Select(item => item.Count).ToArray());
         view.SearchText = "  пОрТаЛ ";
         CollectionAssert.AreEqual(new[] { 8, 4, 7 }, VisibleRowNumbers(view));
         view.StatusFilter = view.StatusOptions.Single(option => option.Status == CheckStatus.ConflictFound);
@@ -128,7 +132,7 @@ public sealed class CheckReportViewModelTests
         view.ResultsView.SortDescriptions.Add(new SortDescription(nameof(CheckResult.SourceRowNumber), ListSortDirection.Ascending));
         CollectionAssert.AreEqual(new[] { 3, 4, 5, 7, 8 }, VisibleRowNumbers(view));
         CollectionAssert.AreEqual(new[] { 8, 3, 5, 4, 7 }, report.Results.Select(item => item.SourceRowNumber).ToArray());
-        CollectionAssert.AreEqual(new[] { 5, 2, 1, 1, 1 }, view.Summary.Select(item => item.Count).ToArray());
+        CollectionAssert.AreEqual(new[] { 5L, 2L, 1L, 1L, 1L }, view.Summary.Select(item => item.Count).ToArray());
     }
 
     [STATestMethod]

@@ -50,10 +50,14 @@ public sealed class XlsxReportExporter
                     : null;
                 int column = WriteSheetFromValues(workbook, report, source, cancellationToken,
                     styledSource?.Worksheet(source.Name));
+                if (report.Registry is not null)
+                    WriteFreeNumbersSheet(workbook, report.FreeRequestNumbers, cancellationToken);
                 workbook.SaveAs(output);
                 output.Position = 0;
                 using var document = DocumentFormat.OpenXml.Packaging.SpreadsheetDocument.Open(output, true);
-                var worksheet = document.WorkbookPart!.WorksheetParts.Single().Worksheet;
+                var workbookPart = document.WorkbookPart!;
+                var firstSheet = workbookPart.Workbook.Sheets!.Elements<DocumentFormat.OpenXml.Spreadsheet.Sheet>().First();
+                var worksheet = ((DocumentFormat.OpenXml.Packaging.WorksheetPart)workbookPart.GetPartById(firstSheet.Id!.Value!)).Worksheet;
                 XlsxWorkbookResultWriter.HideConflictFilters(
                     worksheet.GetFirstChild<DocumentFormat.OpenXml.Spreadsheet.AutoFilter>()!, 1, [column]);
             }, cancellationToken);
@@ -244,6 +248,77 @@ public sealed class XlsxReportExporter
         sheet.Range(registry ? 1 : header.SourceRowNumber, 1,
             registry ? outputRow : source.Rows[^1].SourceRowNumber, columnCount).SetAutoFilter();
         return conflictsColumn;
+    }
+
+    private static void WriteFreeNumbersSheet(XLWorkbook workbook, FreeRequestNumberSearchResult? result,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        string sheetName = workbook.Worksheets.Any(sheet =>
+            string.Equals(sheet.Name, FreeRequestNumberSearchResult.SheetName, StringComparison.OrdinalIgnoreCase))
+            ? "Свободные номера заявок"
+            : FreeRequestNumberSearchResult.SheetName;
+        IXLWorksheet sheet = workbook.AddWorksheet(sheetName);
+        sheet.Column(1).Width = 32;
+        sheet.SheetView.FreezeRows(1);
+
+        if (result is null || !result.HasValidNumbers)
+        {
+            WriteText(sheet.Cell(1, 1), FreeRequestNumberSearchResult.NoValidNumbersMessage);
+            return;
+        }
+
+        if (result.FreeCount == 0)
+        {
+            WriteText(sheet.Cell(1, 1), FreeRequestNumberSearchResult.NoFreeNumbersMessage);
+            return;
+        }
+
+        if (result.RequiresCompactExport)
+        {
+            WriteText(sheet.Cell(1, 1), "Начало диапазона");
+            WriteText(sheet.Cell(1, 2), "Конец диапазона");
+            WriteText(sheet.Cell(1, 3), "Количество свободных номеров");
+            sheet.Column(2).Width = 32;
+            sheet.Column(3).Width = 36;
+            StyleHeader(sheet, 3);
+            int row = 1;
+            foreach (FreeNumberGap gap in result.Gaps)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                row++;
+                CheckRowLimit(sheetName, row - 1);
+                sheet.Cell(row, 1).Value = gap.Start;
+                sheet.Cell(row, 2).Value = gap.End;
+                sheet.Cell(row, 3).Value = gap.Count;
+            }
+
+            sheet.Range(1, 1, row, 3).SetAutoFilter();
+            return;
+        }
+
+        WriteText(sheet.Cell(1, 1), FreeRequestNumberSearchResult.NumberHeader);
+        StyleHeader(sheet, 1);
+        int numberRow = 1;
+        foreach (long number in result.EnumerateFreeNumbers())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            numberRow++;
+            sheet.Cell(numberRow, 1).Value = number;
+        }
+
+        sheet.Range(1, 1, numberRow, 1).SetAutoFilter();
+    }
+
+    private static void StyleHeader(IXLWorksheet sheet, int columns)
+    {
+        IXLStyle header = sheet.Range(1, 1, 1, columns).Style;
+        header.Fill.BackgroundColor = XLColor.FromHtml("#24364D");
+        header.Font.FontColor = XLColor.White;
+        header.Font.Bold = true;
+        header.Alignment.WrapText = true;
+        header.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+        sheet.Row(1).Height = 32;
     }
 
     private static void WriteWorkbook(XLWorkbook workbook, RequestCheckReport report, CancellationToken cancellationToken)

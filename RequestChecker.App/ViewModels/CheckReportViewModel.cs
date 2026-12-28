@@ -5,7 +5,7 @@ using RequestChecker.Core;
 namespace RequestChecker.App.ViewModels;
 
 public sealed record CheckStatusOption(CheckStatus? Status, string Label);
-public sealed record CheckStatusCount(CheckStatus? Status, string Label, int Count);
+public sealed record CheckStatusCount(CheckStatus? Status, string Label, long Count);
 
 public sealed class CheckReportViewModel : ObservableObject
 {
@@ -27,12 +27,14 @@ public sealed class CheckReportViewModel : ObservableObject
         foreach (CheckResult result in report.Results)
             counts[(int)result.Status]++;
 
+        FreeRequestNumbers = report.FreeRequestNumbers;
         Summary = report.Registry is { } registry
             ? [
                 new(null, "Проверено заявок", registry.CheckedRequests),
                 new(null, "Пользователей с конфликтами", registry.UsersWithConflicts),
                 new(CheckStatus.ConflictFound, "Заявок с конфликтами", report.Results.Count),
-                new(CheckStatus.InvalidData, "Ошибок данных", report.HistoryErrors.Count)
+                new(CheckStatus.InvalidData, "Ошибок данных", report.HistoryErrors.Count),
+                new(null, "Свободных номеров", report.FreeRequestNumbers?.FreeCount ?? 0)
             ]
             : Array.AsReadOnly(new[] { new CheckStatusCount(null, "Всего проверено", report.Results.Count) }
                 .Concat(Options.Skip(1).Select(option =>
@@ -43,6 +45,7 @@ public sealed class CheckReportViewModel : ObservableObject
     }
 
     public bool IsRegistry { get; }
+    public FreeRequestNumberSearchResult? FreeRequestNumbers { get; }
     public IReadOnlyList<CheckStatusOption> StatusOptions => Options;
     public IReadOnlyList<CheckStatusCount> Summary { get; }
     public IReadOnlyList<HistoryErrorDetails> HistoryErrors { get; }

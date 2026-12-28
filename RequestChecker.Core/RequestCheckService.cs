@@ -88,7 +88,11 @@ public sealed class RequestCheckService
                 RegistryAccessDurationDays = duration
             });
         }
-        return new(results.AsReadOnly(), errors.AsReadOnly()) { Registry = new(durations.Count, affected.Count) };
+        return new(results.AsReadOnly(), errors.AsReadOnly())
+        {
+            Registry = new(durations.Count, affected.Count),
+            FreeRequestNumbers = FreeRequestNumberFinder.Find(rows, cancellationToken)
+        };
 
         void AddConflict(ExistingRequest request, ExistingRequest other)
         {
