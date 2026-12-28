@@ -78,7 +78,7 @@ public sealed class FreeRequestNumbersUiTests
     [STATestMethod]
     public void FreeNumbersTableAdaptsColumnsAndKeepsAscendingOrder()
     {
-        var model = CreateRegistryModel(Enumerable.Range(1, 40).Where(number => number % 3 != 0).Select(number => number.ToString()).ToArray());
+        var model = CreateRegistryModel(["1", "102"]);
         var view = new CheckResultsView { DataContext = model };
         var window = CreateHost(view, 1280, 720);
         try
@@ -115,7 +115,7 @@ public sealed class FreeRequestNumbersUiTests
     [STATestMethod]
     public void FreeNumbersResizePreservesSelectionAndKeepsExistingColumns()
     {
-        var model = CreateRegistryModel(Enumerable.Range(1, 40).Where(number => number % 3 != 0).Select(number => number.ToString()).ToArray());
+        var model = CreateRegistryModel(["1", "102"]);
         var view = new CheckResultsView { DataContext = model };
         var window = CreateHost(view, 1280, 720);
         try

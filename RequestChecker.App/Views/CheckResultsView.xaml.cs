@@ -82,7 +82,7 @@ public partial class CheckResultsView : UserControl
         if (width <= 1)
             return;
 
-        int minCell = model.UsesCompactFreeNumbers ? 156 : 76;
+        int minCell = model.UsesCompactFreeNumbers ? 88 : 54;
         int columns = Math.Max(1, (int)Math.Floor(width / minCell));
         int items = model.FreeRequestNumbers?.DisplayItems.Count ?? 0;
         if (items > 0)
@@ -115,7 +115,7 @@ public partial class CheckResultsView : UserControl
             {
                 Binding = new Binding($"[{index}]"),
                 Width = new DataGridLength(1, DataGridLengthUnitType.Star),
-                MinWidth = 48,
+                MinWidth = 44,
                 ElementStyle = textStyle,
                 IsReadOnly = true
             });

@@ -120,9 +120,23 @@
             <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="MinRowHeight" Value="30" />
+            <Setter Property="CellStyle">
+                <Setter.Value>
+                    <Style TargetType="DataGridCell">
+                        <Setter Property="Padding" Value="2,0" />
+                        <Style.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter Property="Background" Value="#E0EAFF" />
+                                <Setter Property="Foreground" Value="#18263C" />
+                                <Setter Property="BorderBrush" Value="Transparent" />
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </Setter.Value>
+            </Setter>
         </Style>
         <Style x:Key="FreeNumberGridText" TargetType="TextBlock" BasedOn="{StaticResource GridText}">
-            <Setter Property="Margin" Value="10,0" />
+            <Setter Property="Margin" Value="4,0" />
             <Setter Property="TextAlignment" Value="Center" />
         </Style>
         <Style x:Key="SelectableText" TargetType="TextBox">
