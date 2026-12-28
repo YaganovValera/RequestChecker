@@ -5,6 +5,7 @@
              xmlns:vm="clr-namespace:RequestChecker.App.ViewModels">
     <UserControl.Resources>
         <vm:CheckStatusLabelConverter x:Key="StatusLabel" />
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
         <SolidColorBrush x:Key="SecondaryText" Color="#52627B" />
         <SolidColorBrush x:Key="Outline" Color="#D6DFEC" />
         <Style x:Key="Panel" TargetType="Border">
@@ -107,6 +108,22 @@
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
             <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}" />
+        </Style>
+        <Style x:Key="FreeNumberGridStyle" TargetType="DataGrid" BasedOn="{StaticResource GridStyle}">
+            <Setter Property="SelectionMode" Value="Extended" />
+            <Setter Property="SelectionUnit" Value="Cell" />
+            <Setter Property="HeadersVisibility" Value="None" />
+            <Setter Property="ClipboardCopyMode" Value="None" />
+            <Setter Property="CanUserResizeColumns" Value="False" />
+            <Setter Property="CanUserReorderColumns" Value="False" />
+            <Setter Property="CanUserSortColumns" Value="False" />
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="MinRowHeight" Value="30" />
+        </Style>
+        <Style x:Key="FreeNumberGridText" TargetType="TextBlock" BasedOn="{StaticResource GridText}">
+            <Setter Property="Margin" Value="10,0" />
+            <Setter Property="TextAlignment" Value="Center" />
         </Style>
         <Style x:Key="SelectableText" TargetType="TextBox">
             <Setter Property="IsReadOnly" Value="True" />
@@ -265,7 +282,6 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -290,24 +306,8 @@
             </ItemsControl.ItemTemplate>
         </ItemsControl>
 
-        <Button Grid.Row="1" Content="Свободные номера" Click="OnOpenFreeNumbers"
-                HorizontalAlignment="Left" Margin="0,0,0,6" MinWidth="160" MinHeight="30" Padding="12,4"
-                Background="White" BorderBrush="#C9D3E4" Foreground="#23354E"
-                AutomationProperties.Name="Свободные номера">
-            <Button.Style>
-                <Style TargetType="Button">
-                    <Setter Property="Visibility" Value="Collapsed" />
-                    <Style.Triggers>
-                        <DataTrigger Binding="{Binding IsRegistry}" Value="True">
-                            <Setter Property="Visibility" Value="Visible" />
-                        </DataTrigger>
-                    </Style.Triggers>
-                </Style>
-            </Button.Style>
-        </Button>
-
-        <TabControl Grid.Row="2" ItemContainerStyle="{StaticResource ReportTab}" Background="Transparent"
-                    BorderThickness="0" Padding="0,6,0,0">
+        <TabControl x:Name="ResultsTabs" Grid.Row="1" ItemContainerStyle="{StaticResource ReportTab}"
+                    Background="Transparent" BorderThickness="0" Padding="0,6,0,0">
             <TabItem Header="Результаты проверки">
                 <Grid SizeChanged="OnResultsSizeChanged">
                     <Grid.RowDefinitions>
@@ -424,6 +424,82 @@
                         </Grid>
                     </Border>
                 </Grid>
+            </TabItem>
+            <TabItem x:Name="FreeNumbersTab" Header="{Binding FreeNumbersHeading}"
+                     Visibility="{Binding IsRegistry, Converter={StaticResource BoolToVisibility}}">
+                <Border Style="{StaticResource Panel}" ClipToBounds="True">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <DockPanel Margin="9,7" LastChildFill="False">
+                            <Button DockPanel.Dock="Left" Content="Скопировать все номера" Command="{Binding CopyAllFreeNumbersCommand}"
+                                    MinWidth="188" MinHeight="30" Padding="12,4"
+                                    Background="White" BorderBrush="#C9D3E4" Foreground="#23354E"
+                                    AutomationProperties.Name="Скопировать все номера" />
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="Минимальный номер" Foreground="{StaticResource SecondaryText}"
+                                           VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <TextBlock Text="{Binding FreeNumbersMinimumText}" FontWeight="SemiBold"
+                                           VerticalAlignment="Center" Margin="0,0,16,0"
+                                           AutomationProperties.Name="Минимальный номер" />
+                                <TextBlock Text="Максимальный номер" Foreground="{StaticResource SecondaryText}"
+                                           VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <TextBlock Text="{Binding FreeNumbersMaximumText}" FontWeight="SemiBold"
+                                           VerticalAlignment="Center"
+                                           AutomationProperties.Name="Максимальный номер" />
+                            </StackPanel>
+                        </DockPanel>
+                        <TextBlock Grid.Row="1" Text="{Binding FreeNumbersWarning}" TextWrapping="Wrap"
+                                   Margin="9,0,9,8" Foreground="#784707" Background="#FFF0D7" Padding="8,6">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasFreeNumbersWarning}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <Grid Grid.Row="2">
+                            <DataGrid x:Name="FreeNumbersGrid" Style="{StaticResource FreeNumberGridStyle}"
+                                      ItemsSource="{Binding FreeNumberRows}" SizeChanged="OnFreeNumbersSizeChanged"
+                                      Loaded="OnFreeNumbersGridLoaded"
+                                      AutomationProperties.Name="Свободные номера">
+                                <DataGrid.CommandBindings>
+                                    <CommandBinding Command="{x:Static ApplicationCommands.Copy}"
+                                                    Executed="OnCopySelectedFreeNumbers"
+                                                    CanExecute="OnCanCopySelectedFreeNumbers" />
+                                </DataGrid.CommandBindings>
+                                <DataGrid.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem Header="Копировать" Command="{x:Static ApplicationCommands.Copy}"
+                                                  CommandTarget="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                    </ContextMenu>
+                                </DataGrid.ContextMenu>
+                            </DataGrid>
+                            <TextBlock Text="{Binding FreeNumbersStatusMessage}" HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" Foreground="{StaticResource SecondaryText}"
+                                       TextWrapping="Wrap" Margin="12" IsHitTestVisible="False"
+                                       AutomationProperties.LiveSetting="Polite">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasFreeNumbersStatusMessage}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+                    </Grid>
+                </Border>
             </TabItem>
             <TabItem Header="{Binding HistoryHeading}">
                 <Border Style="{StaticResource Panel}">

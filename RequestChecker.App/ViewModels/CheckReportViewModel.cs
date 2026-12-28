@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Windows;
 using System.Windows.Data;
 using RequestChecker.Core;
 
@@ -19,6 +20,9 @@ public sealed class CheckReportViewModel : ObservableObject
     private string searchTerm = "";
     private CheckResult? selectedResult;
     private CheckResultDetails? details;
+    private int freeNumberColumns = 8;
+    private IReadOnlyList<FreeNumberTableRow> freeNumberRows = [];
+    private string? copyMessage;
 
     public CheckReportViewModel(RequestCheckReport report)
     {
@@ -42,6 +46,8 @@ public sealed class CheckReportViewModel : ObservableObject
                 .ToArray());
         HistoryErrors = Array.AsReadOnly(report.HistoryErrors.Select(error => new HistoryErrorDetails(error)).ToArray());
         ResultsView = new ListCollectionView(report.Results.ToArray()) { Filter = MatchesFilters };
+        CopyAllFreeNumbersCommand = new RelayCommand(CopyAllFreeNumbers, () => CanCopyFreeNumbers);
+        RebuildFreeNumberRows();
     }
 
     public bool IsRegistry { get; }
@@ -50,8 +56,27 @@ public sealed class CheckReportViewModel : ObservableObject
     public IReadOnlyList<CheckStatusCount> Summary { get; }
     public IReadOnlyList<HistoryErrorDetails> HistoryErrors { get; }
     public string HistoryHeading => $"Ошибки {(IsRegistry ? "реестра" : "второго файла")} ({HistoryErrors.Count})";
+    public string FreeNumbersHeading => $"Свободные номера ({FreeRequestNumbers?.FreeCount ?? 0})";
+    public string FreeNumbersMinimumText => FreeRequestNumbers?.Minimum?.ToString() ?? "—";
+    public string FreeNumbersMaximumText => FreeRequestNumbers?.Maximum?.ToString() ?? "—";
+    public string FreeNumbersStatusMessage => FreeRequestNumbers?.StatusMessage ?? "";
+    public bool HasFreeNumbersStatusMessage => FreeNumbersStatusMessage.Length > 0;
+    public string FreeNumbersWarning => FreeRequestNumbers?.InvalidNumbersWarning ?? "";
+    public bool HasFreeNumbersWarning => FreeRequestNumbers?.HasInvalidNumbers == true;
+    public bool CanCopyFreeNumbers => FreeRequestNumbers is { FreeCount: > 0 };
+    public bool HasFreeNumberRows => FreeNumberRows.Count > 0;
+    public bool UsesCompactFreeNumbers => FreeRequestNumbers?.RequiresCompactDisplay == true;
+    public int FreeNumberColumns => freeNumberColumns;
+    public IReadOnlyList<FreeNumberTableRow> FreeNumberRows => freeNumberRows;
+    public RelayCommand CopyAllFreeNumbersCommand { get; }
     public ICollectionView ResultsView { get; }
     public bool HasVisibleResults => !ResultsView.IsEmpty;
+
+    public string? CopyMessage
+    {
+        get => copyMessage;
+        private set => SetProperty(ref copyMessage, value);
+    }
 
     public CheckStatusOption StatusFilter
     {
@@ -106,5 +131,97 @@ public sealed class CheckReportViewModel : ObservableObject
         if (SelectedResult is { } selected && !MatchesFilters(selected))
             SelectedResult = null;
         NotifyPropertyChanged(nameof(HasVisibleResults));
+    }
+
+    public void SetFreeNumberColumns(int columns)
+    {
+        columns = Math.Max(1, columns);
+        if (freeNumberColumns == columns)
+            return;
+
+        freeNumberColumns = columns;
+        RebuildFreeNumberRows();
+        NotifyPropertyChanged(nameof(FreeNumberColumns));
+    }
+
+    public string FormatSelectedFreeNumbers(IEnumerable<string> selected)
+    {
+        string[] values = selected.Where(value => !string.IsNullOrWhiteSpace(value)).ToArray();
+        if (values.Length == 0)
+            return "";
+
+        if (FreeRequestNumbers?.RequiresCompactDisplay == true)
+        {
+            var order = FreeRequestNumbers.DisplayItems
+                .Select((value, index) => (value, index))
+                .ToDictionary(item => item.value, item => item.index, StringComparer.Ordinal);
+            return string.Join(Environment.NewLine, values
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(value => order.GetValueOrDefault(value, int.MaxValue)));
+        }
+
+        return string.Join(Environment.NewLine, values
+            .Select(value => long.TryParse(value, out long number) ? number : (long?)null)
+            .Where(number => number is not null)
+            .Select(number => number!.Value)
+            .Distinct()
+            .OrderBy(number => number));
+    }
+
+    public bool TryCopyText(string text, string successMessage)
+    {
+        if (string.IsNullOrEmpty(text))
+            return false;
+
+        try
+        {
+            Clipboard.SetText(text);
+            CopyMessage = successMessage;
+            return true;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            CopyMessage = "Не удалось скопировать номера.";
+            return false;
+        }
+    }
+
+    private void CopyAllFreeNumbers()
+    {
+        if (FreeRequestNumbers is not { FreeCount: > 0 } result)
+            return;
+
+        TryCopyText(result.CopyText, "Свободные номера скопированы.");
+    }
+
+    private void RebuildFreeNumberRows()
+    {
+        IReadOnlyList<string> items = FreeRequestNumbers?.DisplayItems ?? [];
+        if (items.Count == 0)
+        {
+            freeNumberRows = [];
+        }
+        else
+        {
+            int columns = freeNumberColumns;
+            int rowCount = (items.Count + columns - 1) / columns;
+            var rows = new FreeNumberTableRow[rowCount];
+            for (int row = 0; row < rowCount; row++)
+            {
+                var cells = new string[columns];
+                for (int column = 0; column < columns; column++)
+                {
+                    int index = row * columns + column;
+                    cells[column] = index < items.Count ? items[index] : "";
+                }
+
+                rows[row] = new FreeNumberTableRow(cells);
+            }
+
+            freeNumberRows = Array.AsReadOnly(rows);
+        }
+
+        NotifyPropertyChanged(nameof(FreeNumberRows));
+        NotifyPropertyChanged(nameof(HasFreeNumberRows));
     }
 }

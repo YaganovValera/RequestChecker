@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -36,7 +37,7 @@ public sealed class CheckResultsViewTests
         {
             window.Show();
             Arrange(window);
-            DataGrid grid = Find<DataGrid>(view).Single();
+            DataGrid grid = FindGrid(view, "Результаты проверки");
             Assert.AreEqual(rowCount, grid.Items.Count);
             Assert.IsTrue(grid.IsReadOnly);
             Assert.IsTrue(grid.Columns.All(column => column.CanUserSort));
@@ -73,9 +74,9 @@ public sealed class CheckResultsViewTests
                 text.IsVisible && text.Text == "Нет записей по установленным фильтрам."));
 
             var tabs = Find<TabControl>(view).Single();
-            tabs.SelectedIndex = 1;
+            tabs.SelectedIndex = tabs.Items.Count - 1;
             Arrange(window);
-            DataGrid errors = Find<DataGrid>(view).Single();
+            DataGrid errors = FindGrid(view, "Ошибки второго файла");
             Assert.HasCount(3, errors.Columns);
             Assert.AreEqual("001", ((HistoryErrorDetails)errors.Items[0]).RequestNumber);
         }
@@ -110,7 +111,7 @@ public sealed class CheckResultsViewTests
         {
             window.Show();
             Arrange(window);
-            var grid = Find<DataGrid>(view).Single();
+            var grid = FindGrid(view, "Результаты проверки");
             Assert.AreEqual("Request.UserEmail", grid.Columns[1].SortMemberPath);
             VerifyCopy(Find<TextBox>(grid).Single(text => text.Text == "user@example.test"), 0, 4, "user");
             var details = (Border)view.FindName("DetailsPanel");
@@ -126,9 +127,10 @@ public sealed class CheckResultsViewTests
             Arrange(window);
             VerifyEmptyDetails(details);
 
-            Find<TabControl>(view).Single().SelectedIndex = 1;
+            var tabs = Find<TabControl>(view).Single();
+            tabs.SelectedIndex = tabs.Items.Count - 1;
             Arrange(window);
-            var history = Find<DataGrid>(view).Single();
+            var history = FindGrid(view, "Ошибки второго файла");
             Assert.AreEqual("RequestNumber", history.Columns[0].SortMemberPath);
             VerifyCopy(Find<TextBox>(history).Single(text => text.Text == "000049"), 0, 6, "000049");
             VerifyCopy(Find<TextBox>(history).Single(text => text.Text == "Причина ошибки истории."), 0, 7, "Причина");
@@ -137,7 +139,7 @@ public sealed class CheckResultsViewTests
             Find<TabControl>(view).Single().SelectedIndex = 0;
             view.DataContext = new CheckReportViewModel(registry);
             Arrange(window);
-            var registryGrid = Find<DataGrid>(view).Single();
+            var registryGrid = FindGrid(view, "Результаты проверки");
             CollectionAssert.AreEqual(new[] { "Номер заявки", "Email пользователя", "Услуга",
                 "Начало доступа", "Окончание доступа", "Конфликты" }, registryGrid.Columns
                     .Where(column => column.Visibility == Visibility.Visible).OrderBy(column => column.DisplayIndex)
@@ -149,6 +151,9 @@ public sealed class CheckResultsViewTests
             window.Close();
         }
     }
+
+    private static DataGrid FindGrid(DependencyObject root, string name) =>
+        Find<DataGrid>(root).Single(grid => AutomationProperties.GetName(grid) == name);
 
     private static void VerifyEmptyDetails(Border panel)
     {
