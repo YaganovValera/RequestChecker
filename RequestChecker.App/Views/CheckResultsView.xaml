@@ -453,6 +453,10 @@
                                     MinWidth="188" MinHeight="30" Padding="12,4"
                                     Background="White" BorderBrush="#C9D3E4" Foreground="#23354E"
                                     AutomationProperties.Name="Скопировать все номера" />
+                            <CheckBox DockPanel.Dock="Left" Content="Добавлять свободные номера в отчёт"
+                                      IsChecked="{Binding IncludeFreeNumbersInReport}"
+                                      VerticalAlignment="Center" Margin="12,0,0,0" Foreground="#23354E"
+                                      AutomationProperties.Name="Добавлять свободные номера в отчёт" />
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="Минимальный номер" Foreground="{StaticResource SecondaryText}"
                                            VerticalAlignment="Center" Margin="0,0,6,0" />

@@ -136,6 +136,7 @@ public sealed class MainViewModel : ObservableObject
 
         string? requestsPath = Requests.FilePath;
         string? historyPath = History.FilePath;
+        bool includeFreeNumbers = Results is { IsRegistry: true, IncludeFreeNumbersInReport: true };
         using var operation = new CancellationTokenSource();
         activeSave = operation;
         DownloadCommand.NotifyCanExecuteChanged();
@@ -145,7 +146,7 @@ public sealed class MainViewModel : ObservableObject
             await Task.Run(() =>
             {
                 SourceWorkbookGuard.CheckDestination(path, requestsPath, historyPath);
-                exporter.SaveSimplified(snapshot, source, path, operation.Token);
+                exporter.SaveSimplified(snapshot, source, path, operation.Token, includeFreeNumbers);
             }, operation.Token);
             if (!operation.IsCancellationRequested)
                 SaveMessage = $"Отчёт сохранён: {Path.GetFileName(path)}."

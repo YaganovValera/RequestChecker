@@ -33,7 +33,7 @@ public sealed class XlsxReportExporter
     }
 
     public void SaveSimplified(RequestCheckReport report, ExcelSheetSnapshot source, string path,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool includeFreeNumbers = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (string.Equals(Path.GetFullPath(path), source.Path, StringComparison.OrdinalIgnoreCase))
@@ -50,7 +50,7 @@ public sealed class XlsxReportExporter
                     : null;
                 int column = WriteSheetFromValues(workbook, report, source, cancellationToken,
                     styledSource?.Worksheet(source.Name));
-                if (report.Registry is not null)
+                if (report.Registry is not null && includeFreeNumbers)
                     WriteFreeNumbersSheet(workbook, report.FreeRequestNumbers, cancellationToken);
                 workbook.SaveAs(output);
                 output.Position = 0;
@@ -259,23 +259,23 @@ public sealed class XlsxReportExporter
             ? "Свободные номера заявок"
             : FreeRequestNumberSearchResult.SheetName;
         IXLWorksheet sheet = workbook.AddWorksheet(sheetName);
-        sheet.Column(1).Width = 32;
         sheet.SheetView.FreezeRows(1);
 
         if (result is null || !result.HasValidNumbers)
         {
-            WriteText(sheet.Cell(1, 1), FreeRequestNumberSearchResult.NoValidNumbersMessage);
+            WriteFreeNumbersMessage(sheet, FreeRequestNumberSearchResult.NoValidNumbersMessage);
             return;
         }
 
         if (result.FreeCount == 0)
         {
-            WriteText(sheet.Cell(1, 1), FreeRequestNumberSearchResult.NoFreeNumbersMessage);
+            WriteFreeNumbersMessage(sheet, FreeRequestNumberSearchResult.NoFreeNumbersMessage);
             return;
         }
 
         if (result.RequiresCompactExport)
         {
+            sheet.Column(1).Width = 32;
             WriteText(sheet.Cell(1, 1), "Начало диапазона");
             WriteText(sheet.Cell(1, 2), "Конец диапазона");
             WriteText(sheet.Cell(1, 3), "Количество свободных номеров");
@@ -297,17 +297,50 @@ public sealed class XlsxReportExporter
             return;
         }
 
-        WriteText(sheet.Cell(1, 1), FreeRequestNumberSearchResult.NumberHeader);
-        StyleHeader(sheet, 1);
-        int numberRow = 1;
+        int columns = FreeRequestNumberSearchResult.ExportColumns;
+        long dataRows = (result.FreeCount + columns - 1) / columns;
+        CheckRowLimit(sheetName, dataRows);
+        sheet.Range(1, 1, 1, columns).Merge();
+        WriteText(sheet.Cell(1, 1), FreeRequestNumberSearchResult.SheetTitle);
+        StyleHeader(sheet, columns);
+        sheet.Range(1, 1, 1, columns).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+        sheet.ColumnWidth = 14;
+        sheet.Columns(1, columns).Width = 14;
+        for (int column = 1; column <= columns; column++)
+            sheet.Column(column).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+
+        int index = 0;
+        int lastRow = 1;
         foreach (long number in result.EnumerateFreeNumbers())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            numberRow++;
-            sheet.Cell(numberRow, 1).Value = number;
+            int row = 2 + index / columns;
+            int column = 1 + index % columns;
+            sheet.Cell(row, column).Value = number;
+            lastRow = row;
+            index++;
         }
 
-        sheet.Range(1, 1, numberRow, 1).SetAutoFilter();
+        for (int row = 2; row <= lastRow; row++)
+        {
+            IXLRange dataRow = sheet.Range(row, 1, row, columns);
+            dataRow.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+            dataRow.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+            if (row % 2 == 1)
+                dataRow.Style.Fill.BackgroundColor = XLColor.FromHtml("#F7F9FD");
+        }
+
+        sheet.Columns(1, columns).Width = 14;
+    }
+
+    private static void WriteFreeNumbersMessage(IXLWorksheet sheet, string message)
+    {
+        int columns = FreeRequestNumberSearchResult.ExportColumns;
+        sheet.Range(1, 1, 1, columns).Merge();
+        WriteText(sheet.Cell(1, 1), message);
+        sheet.Range(1, 1, 1, columns).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+        sheet.ColumnWidth = 14;
+        sheet.Columns(1, columns).Width = 14;
     }
 
     private static void StyleHeader(IXLWorksheet sheet, int columns)

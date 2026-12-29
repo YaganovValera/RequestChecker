@@ -67,6 +67,16 @@ public sealed class FreeRequestNumbersUiTests
             Assert.AreEqual("3", CellText(registry, 0, 0));
             CollectionAssert.AreEqual(new[] { "3", "6", "7" }, VisibleNumbers(registry));
             Assert.IsTrue(Find<Button>(registryView).Single(button => Equals(button.Content, "Скопировать все номера")).IsEnabled);
+            var includeInReport = Find<CheckBox>(registryView).Single(box =>
+                AutomationProperties.GetName(box) == "Добавлять свободные номера в отчёт");
+            Assert.IsTrue(includeInReport.IsVisible);
+            Assert.IsFalse(includeInReport.IsChecked);
+            Assert.IsFalse(registry.IncludeFreeNumbersInReport);
+            includeInReport.IsChecked = true;
+            Arrange(registryWindow);
+            Assert.IsTrue(registry.IncludeFreeNumbersInReport);
+            CollectionAssert.AreEqual(new[] { "3", "6", "7" }, VisibleNumbers(registry));
+            Assert.IsTrue(Find<Button>(registryView).Single(button => Equals(button.Content, "Скопировать все номера")).IsEnabled);
         }
         finally
         {

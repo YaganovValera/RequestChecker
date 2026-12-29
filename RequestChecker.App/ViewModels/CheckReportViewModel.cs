@@ -23,6 +23,7 @@ public sealed class CheckReportViewModel : ObservableObject
     private int freeNumberColumns = 8;
     private IReadOnlyList<FreeNumberTableRow> freeNumberRows = [];
     private string? copyMessage;
+    private bool includeFreeNumbersInReport;
 
     public CheckReportViewModel(RequestCheckReport report)
     {
@@ -69,6 +70,11 @@ public sealed class CheckReportViewModel : ObservableObject
     public int FreeNumberColumns => freeNumberColumns;
     public IReadOnlyList<FreeNumberTableRow> FreeNumberRows => freeNumberRows;
     public RelayCommand CopyAllFreeNumbersCommand { get; }
+    public bool IncludeFreeNumbersInReport
+    {
+        get => includeFreeNumbersInReport;
+        set => SetProperty(ref includeFreeNumbersInReport, value);
+    }
     public ICollectionView ResultsView { get; }
     public bool HasVisibleResults => !ResultsView.IsEmpty;
 

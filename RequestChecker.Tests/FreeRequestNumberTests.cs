@@ -213,6 +213,14 @@ public sealed class FreeRequestNumberTests
         var report = service.CheckRegistry(parsed.Rows);
 
         exporter.SaveSimplified(report, parsed.SourceSheet!, output);
+        using (var skipped = new XLWorkbook(output))
+        {
+            Assert.AreEqual(1, skipped.Worksheets.Count);
+            Assert.IsFalse(skipped.Worksheets.Any(sheet => sheet.Name == "Свободные номера"));
+            Assert.AreEqual("Причина конфликта", skipped.Worksheet("Реестр").Cell(1, 9).GetString());
+        }
+
+        exporter.SaveSimplified(report, parsed.SourceSheet!, output, includeFreeNumbers: true);
 
         using var workbook = new XLWorkbook(output);
         Assert.AreEqual(2, workbook.Worksheets.Count);
@@ -220,11 +228,7 @@ public sealed class FreeRequestNumberTests
         Assert.AreEqual("Номер Заявки", first.Cell(1, 1).GetString());
         Assert.AreEqual("Причина конфликта", first.Cell(1, 9).GetString());
         Assert.AreEqual(5, first.LastRowUsed()!.RowNumber());
-        var free = workbook.Worksheet("Свободные номера");
-        Assert.AreEqual("Свободный номер заявки", free.Cell(1, 1).GetString());
-        CollectionAssert.AreEqual(new[] { 1004d, 1007d },
-            new[] { free.Cell(2, 1).GetDouble(), free.Cell(3, 1).GetDouble() });
-        Assert.AreEqual(3, free.LastRowUsed()!.RowNumber());
+        AssertExportedFreeNumbers(workbook.Worksheet("Свободные номера"), [1004L, 1007L]);
     }
 
     [TestMethod]
@@ -242,7 +246,7 @@ public sealed class FreeRequestNumberTests
         var parsed = parser.ParseExistingRequests(path, "Реестр");
         var report = service.CheckRegistry(parsed.Rows);
 
-        exporter.SaveSimplified(report, parsed.SourceSheet!, output);
+        exporter.SaveSimplified(report, parsed.SourceSheet!, output, includeFreeNumbers: true);
 
         using var workbook = new XLWorkbook(output);
         Assert.AreEqual("Свободные номера не найдены", workbook.Worksheet("Свободные номера").Cell(1, 1).GetString());
@@ -265,13 +269,12 @@ public sealed class FreeRequestNumberTests
 
         Assert.IsEmpty(report.Results);
         CollectionAssert.AreEqual(new[] { 11L }, report.FreeRequestNumbers!.ListedNumbers.ToArray());
-        exporter.SaveSimplified(report, parsed.SourceSheet!, output);
+        exporter.SaveSimplified(report, parsed.SourceSheet!, output, includeFreeNumbers: true);
 
         using var workbook = new XLWorkbook(output);
         var first = workbook.Worksheet("Реестр");
         Assert.AreEqual(1, first.LastRowUsed()!.RowNumber());
-        Assert.AreEqual("Свободный номер заявки", workbook.Worksheet("Свободные номера").Cell(1, 1).GetString());
-        Assert.AreEqual(11d, workbook.Worksheet("Свободные номера").Cell(2, 1).GetDouble());
+        AssertExportedFreeNumbers(workbook.Worksheet("Свободные номера"), [11L]);
     }
 
     [TestMethod]
@@ -290,7 +293,7 @@ public sealed class FreeRequestNumberTests
 
         Assert.IsTrue(report.FreeRequestNumbers!.RequiresCompactExport);
         Assert.AreEqual(1_999_998, report.FreeRequestNumbers.FreeCount);
-        exporter.SaveSimplified(report, parsed.SourceSheet!, output);
+        exporter.SaveSimplified(report, parsed.SourceSheet!, output, includeFreeNumbers: true);
 
         using var workbook = new XLWorkbook(output);
         var free = workbook.Worksheet("Свободные номера");
@@ -384,6 +387,77 @@ public sealed class FreeRequestNumberTests
         Assert.IsTrue(compact.RequiresCompactDisplay);
         Assert.AreEqual($"2\t19999\t19998", compact.CopyText);
         Assert.IsFalse(compact.CopyText.Contains(Environment.NewLine + "3"));
+    }
+
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(9)]
+    [DataRow(10)]
+    [DataRow(11)]
+    [DataRow(100)]
+    [DataRow(1885)]
+    public void Export_WritesFreeNumbersInTenColumnsWithoutLossOrDuplicates(int freeCount)
+    {
+        using var directory = new XlsxReportExporterTests.ExportDirectory();
+        string path = directory.File("registry.xlsx");
+        string output = directory.File("report.xlsx");
+        WriteRegistry(path, sheet =>
+        {
+            WriteValidRow(sheet, 2, 1);
+            WriteValidRow(sheet, 3, freeCount + 2);
+        });
+        var parsed = parser.ParseExistingRequests(path, "Реестр");
+        var report = service.CheckRegistry(parsed.Rows);
+        long[] expected = Enumerable.Range(2, freeCount).Select(number => (long)number).ToArray();
+
+        CollectionAssert.AreEqual(expected, report.FreeRequestNumbers!.ListedNumbers.ToArray());
+        exporter.SaveSimplified(report, parsed.SourceSheet!, output, includeFreeNumbers: true);
+
+        using var workbook = new XLWorkbook(output);
+        Assert.AreEqual("Номер Заявки", workbook.Worksheet("Реестр").Cell(1, 1).GetString());
+        AssertExportedFreeNumbers(workbook.Worksheet("Свободные номера"), expected);
+    }
+
+    private static void AssertExportedFreeNumbers(IXLWorksheet sheet, long[] expected)
+    {
+        Assert.AreEqual(FreeRequestNumberSearchResult.SheetTitle, sheet.Cell(1, 1).GetString());
+        Assert.AreEqual(1, sheet.SheetView.SplitRow);
+        double width = sheet.Column(1).Width;
+        for (int column = 1; column <= FreeRequestNumberSearchResult.ExportColumns; column++)
+        {
+            Assert.AreEqual(width, sheet.Column(column).Width);
+            Assert.AreEqual(XLAlignmentHorizontalValues.Center, sheet.Column(column).Style.Alignment.Horizontal);
+        }
+
+        var actual = new List<long>();
+        int lastRow = Math.Max(2, sheet.LastRowUsed()?.RowNumber() ?? 1);
+        bool seenEmpty = false;
+        for (int row = 2; row <= lastRow; row++)
+        {
+            for (int column = 1; column <= FreeRequestNumberSearchResult.ExportColumns; column++)
+            {
+                IXLCell cell = sheet.Cell(row, column);
+                if (cell.IsEmpty())
+                {
+                    seenEmpty = true;
+                    continue;
+                }
+
+                Assert.IsFalse(seenEmpty, "Пустая ячейка встретилась до конца списка свободных номеров.");
+                actual.Add((long)cell.GetDouble());
+            }
+        }
+
+        CollectionAssert.AreEqual(expected, actual.ToArray());
+        Assert.AreEqual(expected.Length, actual.Distinct().Count());
+        int expectedRows = expected.Length == 0 ? 1 : 1 + (expected.Length + FreeRequestNumberSearchResult.ExportColumns - 1) / FreeRequestNumberSearchResult.ExportColumns;
+        Assert.AreEqual(expectedRows, lastRow);
+        if (expected.Length % FreeRequestNumberSearchResult.ExportColumns != 0)
+        {
+            int filled = expected.Length % FreeRequestNumberSearchResult.ExportColumns;
+            for (int column = filled + 1; column <= FreeRequestNumberSearchResult.ExportColumns; column++)
+                Assert.IsTrue(sheet.Cell(lastRow, column).IsEmpty());
+        }
     }
 
     private static void AssertMissing(string[] input, long[] expected)

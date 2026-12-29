@@ -14,7 +14,9 @@ public sealed class FreeRequestNumberSearchResult
     public const string NoValidNumbersMessage = "Нет корректных номеров для проверки";
     public const string NoFreeNumbersMessage = "Свободные номера не найдены";
     public const string SheetName = "Свободные номера";
+    public const string SheetTitle = "Свободные номера заявок";
     public const string NumberHeader = "Свободный номер заявки";
+    public const int ExportColumns = 10;
 
     public FreeRequestNumberSearchResult(
         long? minimum,

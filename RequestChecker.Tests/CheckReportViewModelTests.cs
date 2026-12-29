@@ -61,13 +61,13 @@ public sealed class CheckReportViewModelTests
             Assert.HasCount(2, details.Reasons);
             Assert.AreEqual("1", details.Fields.Single(field => field.Name == "Срок доступа (календарные дни)").Value);
             main.Results.SearchText = "скрыть все строки";
+            Assert.IsFalse(main.Results.IncludeFreeNumbersInReport);
             main.DownloadCommand.Execute(null);
             WaitUntil(() => main.DownloadCommand.CanExecute(null));
             using (var workbook = new XLWorkbook(output))
             {
-                Assert.AreEqual(2, workbook.Worksheets.Count);
+                Assert.AreEqual(1, workbook.Worksheets.Count);
                 var sheet = workbook.Worksheet("Реестр");
-                Assert.AreEqual("Свободные номера не найдены", workbook.Worksheet("Свободные номера").Cell(1, 1).GetString());
                 Assert.AreEqual(4, sheet.LastRowUsed()!.RowNumber());
                 Assert.AreEqual("000002", sheet.Cell("A2").GetString());
                 Assert.IsTrue(sheet.Cell("A2").Style.Font.Bold);
@@ -81,6 +81,15 @@ public sealed class CheckReportViewModelTests
                 Assert.AreEqual($"Пересечение периодов доступа.\n{durationReason}", sheet.Cell("I3").GetString());
                 Assert.AreEqual(durationReason, sheet.Cell("I4").GetString());
                 Assert.AreEqual("A1:I4", sheet.AutoFilter.Range!.RangeAddress.ToStringRelative());
+            }
+            main.Results.IncludeFreeNumbersInReport = true;
+            main.DownloadCommand.Execute(null);
+            WaitUntil(() => main.DownloadCommand.CanExecute(null));
+            using (var workbook = new XLWorkbook(output))
+            {
+                Assert.AreEqual(2, workbook.Worksheets.Count);
+                Assert.AreEqual("Свободные номера не найдены", workbook.Worksheet("Свободные номера").Cell(1, 1).GetString());
+                Assert.AreEqual("Причина конфликта", workbook.Worksheet("Реестр").Cell("I1").GetString());
             }
             CollectionAssert.AreEqual(baseline, File.ReadAllBytes(input));
             main.Requests.SelectFileCommand.Execute(null);
